@@ -468,7 +468,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-07 · build 156";
+const APP_BUILD = "2026-12-07 · build 157";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -996,7 +996,8 @@ function MapShell({ mapRef, drag, bg, bgAR, defaultAR = "16 / 10", zoom = 1, set
   }
   return (
     <div ref={outerRef} style={{ position: "relative", width: "100%" }}>
-      <div ref={scrollRef} style={{ position: "relative", width: "100%", maxHeight: zoom > 1 ? "68vh" : "none", overflow: zoom > 1 ? "auto" : "hidden", border: `1px solid ${C.line}`, borderRadius: 12, background: C.panel }}>
+      {/* paddingBottom: a marker near the bottom edge hangs its name label below the picture; this strip keeps that label from being clipped */}
+      <div ref={scrollRef} style={{ position: "relative", width: "100%", maxHeight: zoom > 1 ? "68vh" : "none", overflow: zoom > 1 ? "auto" : "hidden", paddingBottom: 32, border: `1px solid ${C.line}`, borderRadius: 12, background: C.panel }}>
         <div ref={mapRef} onPointerMove={drag.onPointerMove} onPointerUp={drag.onPointerUp} onPointerLeave={drag.onPointerUp} onClick={onBg}
           style={{ position: "relative", width: `${zoom * 100}%`, aspectRatio: aspect, touchAction: lockTouch ? "none" : "auto" }}>
           {hasImg && <div style={{ position: "absolute", inset: 0, background: bgStyle, filter: gray ? "grayscale(1) contrast(.9) brightness(1.08)" : "none", pointerEvents: "none" }} />}
@@ -1458,6 +1459,7 @@ function usePinchZoom(scrollRef, zoom, setZoom, min = 1, max = 4) {
       setZoom(nz);
       requestAnimationFrame(() => {
         if (!el) return;
+        if (nz <= 1) { el.scrollLeft = 0; el.scrollTop = 0; return; } // at Fit there is nothing to pan, so two fingers must not shift the picture
         const rect = el.getBoundingClientRect();
         const midScreenX = (t0.clientX + t1.clientX) / 2 - rect.left, midScreenY = (t0.clientY + t1.clientY) / 2 - rect.top;
         el.scrollLeft = g.fracX * el.scrollWidth - midScreenX;
