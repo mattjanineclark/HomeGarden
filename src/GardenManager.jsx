@@ -468,7 +468,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-07 · build 153";
+const APP_BUILD = "2026-12-07 · build 155";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -689,6 +689,23 @@ function UpdateNotice({ notice, onDismiss, onViewOnly }) {
     </div>);
 }
 
+// shown when you sign into an empty account on a phone/computer that is holding a different account's garden
+function AccountSwitchPrompt({ email, onBlank, onKeep, onSignOut }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 310, background: "rgba(20,28,22,.78)", display: "flex", alignItems: "center", justifyContent: "center", padding: 18 }}>
+      <div style={{ ...card, maxWidth: 420, width: "100%", padding: 22 }}>
+        <h2 style={{ fontFamily: "'Fraunces', Georgia, serif", fontSize: 20, color: C.fernDk, margin: "0 0 8px", textAlign: "center" }}>Whose garden is this?</h2>
+        <p style={{ fontSize: 13.5, color: C.ink, lineHeight: 1.55, margin: "0 0 8px" }}>You've signed in{email ? <> as <strong>{email}</strong></> : ""}, and that account is empty. But this device is still holding a garden from a <strong>different account</strong>.</p>
+        <p style={{ fontSize: 13.5, color: C.ink, lineHeight: 1.55, margin: "0 0 14px" }}>Nothing has been uploaded yet. What should this account start with?</p>
+        <button onClick={onBlank} data-switch="blank" style={{ ...btn(C.fern), width: "100%", justifyContent: "center" }}>Start with a blank garden</button>
+        <p style={{ fontSize: 11.5, color: C.muted, margin: "5px 0 12px", lineHeight: 1.45 }}>The other account's garden stays safe in the cloud — sign back in to it any time.</p>
+        <button onClick={onKeep} data-switch="keep" style={{ ...btnOutline(C.fern), width: "100%", justifyContent: "center" }}>Use the garden on this device</button>
+        <p style={{ fontSize: 11.5, color: C.muted, margin: "5px 0 0", lineHeight: 1.45 }}>Copies it into this account. Pick this if it's really yours.</p>
+        <div style={{ textAlign: "center", marginTop: 14 }}><button onClick={onSignOut} data-switch="signout" style={{ ...linkBtn, fontSize: 12 }}>Sign out instead</button></div>
+      </div>
+    </div>);
+}
+
 // Settings: check for a newer version on demand
 function UpdateChecker() {
   const [st, setSt] = useState("idle"); // idle | checking | latest | newer | unsure
@@ -707,7 +724,11 @@ function UpdateChecker() {
 const isEmptyGarden = (d) => !d || ((d.sections || []).length === 0 && !d.bg);
 const _syncKey = (uid) => `glenbrook-garden:synced:${uid || "anon"}`;
 const hasSyncedBefore = (uid) => { try { return localStorage.getItem(_syncKey(uid)) === "1"; } catch { return false; } };
-const markSynced = (uid) => { try { localStorage.setItem(_syncKey(uid), "1"); } catch {} };
+// which account the garden stored on THIS device belongs to. Without it, signing into a second (empty) account on the same phone would
+// quietly upload the first account's garden into it.
+const OWNER_KEY = "glenbrook-garden:owner";
+const getOwner = () => { try { return localStorage.getItem(OWNER_KEY) || ""; } catch { return ""; } };
+const markSynced = (uid) => { try { localStorage.setItem(_syncKey(uid), "1"); if (uid) localStorage.setItem(OWNER_KEY, uid); } catch {} };
 
 // Box geometry (x,y,w,h in %) is the source of truth. A box's real-world size is
 // derived from its parent's real size; typing a size converts back to a box %.
@@ -910,7 +931,7 @@ function Compass({ north, hemi = "south" }) {
   const sun = dirLabel(sunDeg), shade = dirLabel(sunDeg + 180);
   const sunCard = hemi === "south" ? "north" : "south";
   return (
-    <div style={{ position: "absolute", top: 8, right: 8, zIndex: 6 }}>
+    <div style={{ position: "absolute", top: 8, right: 8, zIndex: 6, pointerEvents: "auto" }}>
       <button onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} title="Sun & shade guidance"
         style={{ width: 46, height: 46, borderRadius: "50%", background: "rgba(38,65,47,.78)", border: "1.5px solid rgba(255,255,255,.6)", cursor: "pointer", padding: 0, position: "relative" }}>
         <div style={{ transform: `rotate(${north}deg)`, width: "100%", height: "100%", position: "relative" }}>
@@ -945,6 +966,22 @@ function MapShell({ mapRef, drag, bg, bgAR, defaultAR = "16 / 10", zoom = 1, set
   // crop = { bg, ar, region:{x,y,w,h} } shows a sub-rectangle of a parent image
   const scrollRef = useRef(null);
   usePinchZoom(scrollRef, zoom, setZoom);
+  // At Fit a tall map is taller than the screen and the page scrolls past it. The compass and zoom buttons ride along on the part of the
+  // map that is actually on screen (measured, because `sticky` silently stops working under any ancestor with overflow set).
+  const outerRef = useRef(null);
+  const [seen, setSeen] = useState({ top: 0, bottom: 0 }); // the on-screen slice of the map, in px from its top edge
+  useEffect(() => {
+    const el = outerRef.current; if (!el) return;
+    let raf = 0;
+    const calc = () => { raf = 0; const r = el.getBoundingClientRect(); const vh = window.innerHeight || 800;
+      const top = Math.max(0, Math.round(-r.top)), bottom = Math.max(top, Math.min(Math.round(r.height), Math.round(vh - r.top)));
+      setSeen((p) => (p.top === top && p.bottom === bottom) ? p : { top, bottom }); };
+    const on = () => { if (!raf) raf = requestAnimationFrame(calc); };
+    calc();
+    window.addEventListener("scroll", on, true); window.addEventListener("resize", on);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(on) : null; if (ro) ro.observe(el);
+    return () => { if (raf) cancelAnimationFrame(raf); window.removeEventListener("scroll", on, true); window.removeEventListener("resize", on); if (ro) ro.disconnect(); };
+  }, []);
   let bgStyle, aspect = bg && bgAR ? `${bgAR}` : defaultAR;
   const hasImg = !!(crop && crop.bg && crop.region) || !!bg;
   if (crop && crop.bg && crop.region) {
@@ -958,8 +995,8 @@ function MapShell({ mapRef, drag, bg, bgAR, defaultAR = "16 / 10", zoom = 1, set
     bgStyle = bg ? `center/contain no-repeat url(${bg})` : "transparent";
   }
   return (
-    <div style={{ position: "relative", width: "100%" }}>
-      <div ref={scrollRef} style={{ position: "relative", width: "100%", maxHeight: "68vh", overflow: zoom > 1 ? "auto" : "hidden", border: `1px solid ${C.line}`, borderRadius: 12, background: C.panel }}>
+    <div ref={outerRef} style={{ position: "relative", width: "100%" }}>
+      <div ref={scrollRef} style={{ position: "relative", width: "100%", maxHeight: zoom > 1 ? "68vh" : "none", overflow: zoom > 1 ? "auto" : "hidden", border: `1px solid ${C.line}`, borderRadius: 12, background: C.panel }}>
         <div ref={mapRef} onPointerMove={drag.onPointerMove} onPointerUp={drag.onPointerUp} onPointerLeave={drag.onPointerUp} onClick={onBg}
           style={{ position: "relative", width: `${zoom * 100}%`, aspectRatio: aspect, touchAction: lockTouch ? "none" : "auto" }}>
           {hasImg && <div style={{ position: "absolute", inset: 0, background: bgStyle, filter: gray ? "grayscale(1) contrast(.9) brightness(1.08)" : "none", pointerEvents: "none" }} />}
@@ -969,8 +1006,10 @@ function MapShell({ mapRef, drag, bg, bgAR, defaultAR = "16 / 10", zoom = 1, set
         </div>
       </div>
       {/* both sit outside the scrolling element entirely, so they stay pinned to the visible corner instead of scrolling/zooming with the content */}
-      {north != null && <Compass north={north} hemi={hemi} />}
-      <MapZoomButtons zoom={zoom} setZoom={setZoom} />
+      <div style={{ position: "absolute", left: 0, right: 0, top: seen.top, height: Math.max(seen.bottom - seen.top, 0), pointerEvents: "none", zIndex: 6 }}>
+        {north != null && <Compass north={north} hemi={hemi} />}
+        <MapZoomButtons zoom={zoom} setZoom={setZoom} />
+      </div>
     </div>
   );
 }
@@ -980,7 +1019,7 @@ function MapZoomButtons({ zoom, setZoom, min = 1, max = 4 }) {
   const bstyle = { width: 34, height: 34, borderRadius: "50%", border: "none", background: "rgba(38,65,47,.85)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", boxShadow: "0 2px 6px rgba(0,0,0,.35)" };
   const step = (d) => setZoom((z) => clamp(Math.round((z + d) * 10) / 10, min, max));
   return (
-    <div style={{ position: "absolute", bottom: 8, right: 8, zIndex: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+    <div style={{ position: "absolute", bottom: 8, right: 8, zIndex: 6, display: "flex", flexDirection: "column", gap: 6, pointerEvents: "auto" }}>
       <button onClick={() => step(0.5)} title="Zoom in" style={bstyle}><ZoomIn size={17} /></button>
       <button onClick={() => step(-0.5)} title="Zoom out" style={bstyle}><ZoomOut size={17} /></button>
       {zoom !== 1 && <button onClick={() => setZoom(1)} title="Fit to screen" style={{ ...bstyle, borderRadius: 8, fontSize: 9.5, fontWeight: 700 }}>FIT</button>}
@@ -1111,6 +1150,8 @@ export default function GardenManager() {
   const [canUndo, setCanUndo] = useState(false);
   const [sync, setSync] = useState({ state: "idle", at: null }); // idle|syncing|synced|error
   const [notice, setNotice] = useState(null); // out-of-date screen / banners (never downgrades a hard notice)
+  const [switchPrompt, setSwitchPrompt] = useState(null); // signed into a different, empty account on a device holding another account's garden
+  const holdRef = useRef(false);     // while that question is open, nothing is pushed to the cloud
   useEffect(() => { // listen for notices raised anywhere (including module-level saves), and replay any raised before we mounted
     noticeSink = (n) => setNotice((cur) => (cur && cur.level === "hard" && n.level !== "hard") ? cur : n);
     if (pendingNotice) noticeSink(pendingNotice);
@@ -1125,7 +1166,9 @@ export default function GardenManager() {
     return () => { alive = false; clearTimeout(t); document.removeEventListener("visibilitychange", onVis); };
   }, []);
   // every cloud write goes through here: stamped with this build, and refused outright once the app knows it's out of date
-  const guardedPush = (payload) => writeLocked ? Promise.resolve() : cloud.push(stampOf(payload));
+  // also refuses while this device still belongs to a different account than the one signed in — whatever the timing of the sign-in check
+  const guardedPush = (payload) => { const o = getOwner(), me = cloud?.session?.user?.id; const foreign = !!o && !!me && o !== me;
+    return (writeLocked || holdRef.current || foreign) ? Promise.resolve() : cloud.push(stampOf(payload)); };
 
   // pull remote and decide which side wins — with strong guards so a blank or
   // brand-new device can never overwrite a real garden already in the cloud.
@@ -1147,7 +1190,12 @@ export default function GardenManager() {
 
       if (!remote || isEmptyGarden(remote.data)) {
         // cloud is empty → seed it from local only if we actually have something
-        if (!isEmptyGarden(data)) await guardedPush({ ...data, updatedAt: localStamp || Date.now() });
+        if (!isEmptyGarden(data)) {
+          const owner = getOwner();
+          // this device is holding a different account's garden: don't upload it into this account without asking
+          if (owner && owner !== uid) { holdRef.current = true; setSwitchPrompt((p) => p || { uid }); setSync({ state: "idle", at: null }); return; }
+          await guardedPush({ ...data, updatedAt: localStamp || Date.now() });
+        }
       } else {
         // cloud has a real garden
         const remoteNewer = (remote.updatedAt || 0) > localStamp;
@@ -1168,6 +1216,20 @@ export default function GardenManager() {
     setData(d); stampRef.current = d.updatedAt || 0; setLoaded(true);
     if (lastRepairs.zones > 0) { emitNotice({ level: "info", msg: "A chicken zone had gone missing (an out-of-date copy of the app can do that). It's been rebuilt so your coops are grouped again — drag it over the coop area and set its size." }); lastRepairs.zones = 0; }
   }); }, []);
+
+  const switchBlank = () => { // start this account from nothing; the other account's garden is untouched in the cloud
+    const uid = switchPrompt?.uid; const b = normalize(null);
+    suppressRef.current = true; stampRef.current = 0;
+    setData(b); saveData({ ...b, updatedAt: 0 });
+    undo.current = { stack: [], baseline: null, timer: null }; setCanUndo(false); setSel(null); setNav({ level: "overview", sectionId: null, bedId: null });
+    holdRef.current = false; markSynced(uid); setSwitchPrompt(null); setSync({ state: "synced", at: Date.now() });
+  };
+  const switchKeep = async () => { // bring the garden on this device into this account
+    const uid = switchPrompt?.uid; markSynced(uid); holdRef.current = false; setSwitchPrompt(null); setSync({ state: "syncing", at: null });
+    try { await guardedPush({ ...data, updatedAt: stampRef.current || Date.now() }); setSync({ state: "synced", at: Date.now() }); }
+    catch (e) { setSync({ state: "error", at: Date.now(), msg: errText(e) }); }
+  };
+  const switchSignOut = () => { holdRef.current = false; setSwitchPrompt(null); if (cloud?.signOut) cloud.signOut(); };
 
   // persist locally on every change, and push to cloud (debounced) when signed in
   useEffect(() => {
@@ -1273,6 +1335,7 @@ export default function GardenManager() {
     <LibCtx.Provider value={lib}>
     <div style={{ fontFamily: body, background: C.bg, color: C.ink, minHeight: 620, borderRadius: 14, overflow: "hidden", border: `1px solid ${C.line}` }}>
       <UpdateNotice notice={notice} onDismiss={() => setNotice(null)} onViewOnly={() => setNotice((n) => ({ ...n, viewOnly: true }))} />
+      {switchPrompt && <AccountSwitchPrompt email={cloud?.session?.user?.email} onBlank={switchBlank} onKeep={switchKeep} onSignOut={switchSignOut} />}
       <header style={{ background: C.fernDk, color: "#F1EEE2", padding: `calc(${isPhone ? 10 : 16}px + env(safe-area-inset-top, 0px)) ${isPhone ? 14 : 20}px ${isPhone ? 10 : 16}px` }}>
         <div style={{ display: "flex", alignItems: "center", gap: isPhone ? 8 : 10 }}>
           <Leaf size={isPhone ? 19 : 22} color={C.sageSoft} />
