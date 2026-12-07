@@ -468,7 +468,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-07 · build 155";
+const APP_BUILD = "2026-12-07 · build 156";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -682,7 +682,7 @@ function UpdateNotice({ notice, onDismiss, onViewOnly }) {
     : notice.why === "deploy" ? "A newer version of the app has been published."
     : `Your garden was last saved by a newer version of the app (build ${notice.build}); this copy is build ${BUILD_NUM}.`;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 14px", background: hexA(tone, .12), borderBottom: `1px solid ${hexA(tone, .5)}`, fontSize: 12.5, color: C.ink, lineHeight: 1.45 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "calc(8px + env(safe-area-inset-top, 0px)) 14px 8px", background: hexA(tone, .12), borderBottom: `1px solid ${hexA(tone, .5)}`, fontSize: 12.5, color: C.ink, lineHeight: 1.45 }}>
       <span style={{ flex: "1 1 220px" }}>{text}{notice.level === "soft" ? " Update to stay in step with your other devices." : ""}</span>
       {notice.level !== "info" && <button onClick={update} style={{ ...btn(tone), padding: "6px 12px", fontSize: 12.5 }}>{busy ? "Updating…" : "Update now"}</button>}
       {notice.level !== "hard" && <button onClick={onDismiss} style={iconBtn} title="Dismiss"><X size={15} /></button>}
@@ -1336,7 +1336,7 @@ export default function GardenManager() {
     <div style={{ fontFamily: body, background: C.bg, color: C.ink, minHeight: 620, borderRadius: 14, overflow: "hidden", border: `1px solid ${C.line}` }}>
       <UpdateNotice notice={notice} onDismiss={() => setNotice(null)} onViewOnly={() => setNotice((n) => ({ ...n, viewOnly: true }))} />
       {switchPrompt && <AccountSwitchPrompt email={cloud?.session?.user?.email} onBlank={switchBlank} onKeep={switchKeep} onSignOut={switchSignOut} />}
-      <header style={{ background: C.fernDk, color: "#F1EEE2", padding: `calc(${isPhone ? 10 : 16}px + env(safe-area-inset-top, 0px)) ${isPhone ? 14 : 20}px ${isPhone ? 10 : 16}px` }}>
+      <header style={{ background: C.fernDk, color: "#F1EEE2", padding: `calc(${isPhone ? 10 : 16}px + ${notice && !(notice.level === "hard" && !notice.viewOnly) ? "0px" : "env(safe-area-inset-top, 0px)"}) ${isPhone ? 14 : 20}px ${isPhone ? 10 : 16}px` }}>
         <div style={{ display: "flex", alignItems: "center", gap: isPhone ? 8 : 10 }}>
           <Leaf size={isPhone ? 19 : 22} color={C.sageSoft} />
           <div style={{ flex: 1, minWidth: 0 }}>
