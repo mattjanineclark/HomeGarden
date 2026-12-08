@@ -500,7 +500,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-08 · build 158";
+const APP_BUILD = "2026-12-08 · build 160";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -2933,15 +2933,15 @@ function CoopCare({ data, setData, section }) {
           <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${C.line}` }}>
             <label style={lblS}>What is it? (optional)</label>
             <input value={form.what} onChange={(e) => setForm((f) => ({ ...f, what: e.target.value }))} placeholder="e.g. wormer feed" style={inpS} />
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-              <span style={{ flex: "1 1 130px" }}><label style={lblS}>First fed</label><input type="date" value={form.start} onChange={(e) => setForm((f) => ({ ...f, start: e.target.value }))} style={{ ...inpS, fontSize: 12 }} /></span>
-              <span style={{ flex: "1 1 130px" }}><label style={lblS}>Hold eggs for how many days after the last feed?</label><input type="number" inputMode="numeric" min="0" step="1" value={form.days} onChange={(e) => setForm((f) => ({ ...f, days: e.target.value }))} placeholder="days" style={inpS} /></span>
-            </div>
+            <label style={{ ...lblS, marginTop: 8 }}>First fed</label>
+            <input type="date" value={form.start} onChange={(e) => setForm((f) => ({ ...f, start: e.target.value }))} style={{ ...inpS, fontSize: 14, minWidth: 0, maxWidth: "100%", display: "block" }} />
+            <label style={{ ...lblS, marginTop: 8 }}>Hold eggs for how many days after the last feed?</label>
+            <input type="number" inputMode="numeric" min="0" step="1" value={form.days} onChange={(e) => setForm((f) => ({ ...f, days: e.target.value }))} placeholder="days" style={{ ...inpS, fontSize: 14, display: "block" }} />
             <p style={{ fontSize: 11, color: C.muted, margin: "4px 0 6px", lineHeight: 1.45 }}>Use the egg withholding period on the product's label — it isn't the same for every product.</p>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               {[[true, "Still feeding it"], [false, "Already finished"]].map(([v, l]) => <button key={l} onClick={() => setForm((f) => ({ ...f, still: v }))} style={{ ...chip, cursor: "pointer", padding: "5px 11px", background: form.still === v ? C.fern : "#fff", color: form.still === v ? "#fff" : C.muted, border: `1px solid ${form.still === v ? C.fern : C.line}` }}>{l}</button>)}
-              {!form.still && <><span style={{ fontSize: 11.5, color: C.muted }}>last fed</span><input type="date" value={form.last} onChange={(e) => setForm((f) => ({ ...f, last: e.target.value }))} style={{ ...inpS, width: "auto", fontSize: 12 }} /></>}
             </div>
+            {!form.still && <><label style={{ ...lblS, marginTop: 8 }}>Last fed</label><input type="date" value={form.last} onChange={(e) => setForm((f) => ({ ...f, last: e.target.value }))} style={{ ...inpS, fontSize: 14, minWidth: 0, maxWidth: "100%", display: "block" }} /></>}
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
               <button onClick={saveForm} disabled={!formOk} style={{ ...btn(formOk ? C.fern : C.muted), opacity: formOk ? 1 : .55, cursor: formOk ? "pointer" : "default" }}><Check size={13} /> Start egg hold</button>
               <button onClick={() => setForm(null)} style={btnOutline(C.muted)}>Cancel</button>
@@ -2973,7 +2973,7 @@ function CoopCare({ data, setData, section }) {
           <button onClick={() => addGrit(today)} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}><Check size={13} /> Gave grit today</button>
           {gritPick == null
             ? <button onClick={() => setGritPick(today)} style={{ ...btnOutline(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Another day…</button>
-            : <><input type="date" value={gritPick} max={today} onChange={(e) => setGritPick(e.target.value)} style={{ ...inpS, width: "auto", fontSize: 12 }} />
+            : <><input type="date" value={gritPick} max={today} onChange={(e) => setGritPick(e.target.value)} style={{ ...inpS, flex: "1 1 140px", minWidth: 0, width: "auto", fontSize: 14 }} />
                 <button onClick={() => gritPick && addGrit(gritPick)} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Save</button>
                 <button onClick={() => setGritPick(null)} style={iconBtn}><X size={14} /></button></>}
         </div>
@@ -3112,6 +3112,12 @@ function AreaStock({ data, setData, section, display }) {
     <div>
       {k.grazes && <PaddockBreaks data={data} setData={setData} section={section} />}
       {section.kind === "coop" && <CoopCare data={data} setData={setData} section={section} />}
+      {section.kind === "coop" && mobs.some((m) => m.species === "chicken") && (
+        <div data-coop-eggs style={{ ...card, padding: 12, marginBottom: 14 }}>
+          <strong style={{ fontSize: 14, color: C.fernDk }}>🥚 Collect eggs</strong>
+          <p style={{ fontSize: 11.5, color: C.muted, margin: "2px 0 6px", lineHeight: 1.5 }}>The same as on the Eggs tab — it all goes in the one egg log.</p>
+          <EggCollect data={data} setData={setData} rows={mobs.filter((m) => m.species === "chicken").map((m) => ({ m, area: section.name, sectionId: section.id }))} />
+        </div>)}
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
         {/* LEFT — mobs, expanding inline */}
         <div style={{ flex: "1 1 340px", minWidth: 300 }}>
@@ -4283,7 +4289,7 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
               {t.doneOn && (jobDate && jobDate.mode === "done"
                 ? <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                     <span style={{ fontSize: 12, color: C.muted }}>Done on</span>
-                    <input type="date" value={jobDate.value} max={todayISO()} onChange={(e) => setJobDate({ mode: "done", value: e.target.value })} style={{ ...inpS, width: "auto", fontSize: 12 }} />
+                    <input type="date" value={jobDate.value} max={todayISO()} onChange={(e) => setJobDate({ mode: "done", value: e.target.value })} style={{ ...inpS, flex: "1 1 140px", minWidth: 0, width: "auto", fontSize: 14 }} />
                     <button onClick={() => { if (jobDate.value) { t.doneOn(jobDate.value); setJobDate(null); close(); } }} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Save</button>
                     <button onClick={() => setJobDate(null)} style={iconBtn}><X size={14} /></button>
                   </div>
@@ -4294,8 +4300,8 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {[["Tomorrow", 1], ["3 days", 3], ["1 week", 7], ["2 weeks", 14], ["1 month", 30]].map(([lbl, dys]) => <button key={dys} onClick={() => { snoozeUntil(t, addDays(todayISO(), dys)); close(); }} style={{ ...chip, cursor: "pointer", padding: "6px 12px", background: hexA(C.fern, .12), color: C.fernDk, border: `1px solid ${hexA(C.fern, .3)}` }}>{lbl}</button>)}
                   {jobDate && jobDate.mode === "later"
-                    ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                        <input type="date" value={jobDate.value} min={addDays(todayISO(), 1)} onChange={(e) => setJobDate({ mode: "later", value: e.target.value })} style={{ ...inpS, width: "auto", fontSize: 12 }} />
+                    ? <span style={{ display: "flex", flexBasis: "100%", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <input type="date" value={jobDate.value} min={addDays(todayISO(), 1)} onChange={(e) => setJobDate({ mode: "later", value: e.target.value })} style={{ ...inpS, flex: "1 1 140px", minWidth: 0, width: "auto", fontSize: 14 }} />
                         <button onClick={() => { if (jobDate.value) { snoozeUntil(t, jobDate.value); setJobDate(null); close(); } }} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Set</button>
                         <button onClick={() => setJobDate(null)} style={iconBtn}><X size={14} /></button>
                       </span>
@@ -5359,13 +5365,40 @@ function AssignEggs({ mob, qty, value, onSave, onClose }) {
     </div>);
 }
 
+// Collect eggs — one row per chicken mob. Used on the Eggs tab and at the foot of each coop's own page, so both log exactly the same thing.
+function EggCollect({ data, setData, rows }) {
+  const [egg, setEgg] = useState({});
+  const [eggDate, setEggDate] = useState(todayISO());
+  const [lastLogged, setLastLogged] = useState({}); // mobId -> the egg entry just logged, so "assign to hens" can offer itself
+  const [assignOpen, setAssignOpen] = useState(null); // an egg entry id whose hen list is open
+  const sectionOf = (id) => data.sections.find((x) => x.id === id);
+  const editEgg = (sectionId, mobId, id, patch) => setData((d) => ({ ...d, sections: d.sections.map((x) => x.id !== sectionId ? x : { ...x, mobs: (x.mobs || []).map((m) => m.id !== mobId ? m : { ...m, ferts: (m.ferts || []).map((f) => f.id !== id ? f : { ...f, ...patch }) }) }) }));
+  const logEggs = (sectionId, mobId) => { const n = Number(egg[mobId]); if (!n) return; const id = uid();
+    setData((d) => ({ ...d, sections: d.sections.map((s) => s.id !== sectionId ? s : { ...s, mobs: (s.mobs || []).map((m) => m.id !== mobId ? m : { ...m, ferts: [...(m.ferts || []), { id, date: eggDate || todayISO(), type: "eggs", qty: n, unit: "eggs" }] }) }) }));
+    setLastLogged((s) => ({ ...s, [mobId]: id })); setEgg((s) => ({ ...s, [mobId]: "" })); };
+  return (
+    <>
+        <div style={{ marginTop: 6, marginBottom: 8 }}><input type="date" value={eggDate} onChange={(e) => setEggDate(e.target.value)} style={{ ...inpS, width: "auto", fontSize: 12 }} /></div>
+        {rows.length === 0 ? <p style={{ fontSize: 12.5, color: C.muted, margin: 0 }}>No chicken mobs yet. Add one in Animals first.</p>
+          : rows.map(({ m, area, sectionId }) => { const enteredToday = (m.ferts || []).some((f) => f.type === "eggs" && f.date === todayISO()); const todayQty = (m.ferts || []).filter((f) => f.type === "eggs" && f.date === todayISO()).reduce((n, f) => n + (Number(f.qty) || 0), 0); const justE = lastLogged[m.id] ? (m.ferts || []).find((f) => f.id === lastLogged[m.id]) : null; return (
+            <div key={m.id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
+              <span style={{ flex: "1 1 120px", fontSize: 13, color: C.ink }}>{m.name || "Chickens"} <span style={{ color: C.muted, fontSize: 11 }}>· {area} · {mobHead(m)} birds</span>
+                {enteredToday && <span style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.fern, .16), color: C.fern, border: "none" }}><Check size={10} style={{ verticalAlign: -1 }} /> {todayQty} in today</span>}
+                {eggsHeldOn(sectionOf(sectionId), eggDate || todayISO()) && <span data-egg-held-chip style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.beet, .14), color: C.beet, border: "none" }}>🚫 on hold — not for eating</span>}</span>
+              <input type="number" min="0" step="1" value={egg[m.id] || ""} onChange={(e) => setEgg((s) => ({ ...s, [m.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && logEggs(sectionId, m.id)} placeholder="eggs" style={{ ...inpS, flex: "0 0 80px" }} />
+              <button onClick={() => logEggs(sectionId, m.id)} style={btn(C.harvest)}><Plus size={14} /></button>
+              {justE && mobHead(m) > 0 && assignOpen !== justE.id && (() => { const got = Object.values(justE.byHen || {}).reduce((n, v) => n + (Number(v) || 0), 0); return (
+                <button data-assign-btn onClick={() => setAssignOpen(justE.id)} style={{ ...btnOutline(C.fern), flexBasis: "100%", justifyContent: "center", padding: "6px 12px", fontSize: 12.5 }}>🐔 {got ? `Assigned ${got} of ${justE.qty} — change` : `Assign the ${justE.qty} egg${justE.qty === 1 ? "" : "s"} to hens`}</button>); })()}
+              {justE && assignOpen === justE.id && <AssignEggs mob={m} qty={Number(justE.qty) || 0} value={justE.byHen} onSave={(v) => editEgg(sectionId, m.id, justE.id, { byHen: v })} onClose={() => setAssignOpen(null)} />}
+            </div>); })}
+        <p style={{ fontSize: 11, color: C.muted, margin: "8px 0 0" }}>A green ✓ means eggs have already been logged for today. The date above lets you back-date a collection.</p>
+    </>);
+}
+
 function EggLogger({ data, setData, display }) {
   const money = (n) => "$" + (Number(n) || 0).toFixed(2);
   const coops = data.sections.filter((s) => SECTION_KINDS[s.kind].uses === "stock");
   const chickenMobs = coops.flatMap((s) => (s.mobs || []).filter((m) => m.species === "chicken").map((m) => ({ m, area: s.name, sectionId: s.id })));
-  const [egg, setEgg] = useState({});
-  const [eggDate, setEggDate] = useState(todayISO());
-  const [lastLogged, setLastLogged] = useState({}); // mobId -> the egg entry just logged, so "assign to hens" can offer itself
   const [assignOpen, setAssignOpen] = useState(null); // an egg entry id whose hen list is open
   const sectionOf = (id) => data.sections.find((x) => x.id === id);
   const holdsNow = coops.map((x) => ({ s: x, h: holdSummary(x) })).filter((x) => x.h);
@@ -5406,9 +5439,6 @@ function EggLogger({ data, setData, display }) {
     setImportMsg(`Imported ${parsedRows.length} row${parsedRows.length === 1 ? "" : "s"} — ${sum("collected")} eggs collected, ${sum("sold")} sold, ${money(sum("sale"))} sales, ${money(sum("feed"))} feed.`);
     setImportText(""); };
 
-  const logEggs = (sectionId, mobId) => { const n = Number(egg[mobId]); if (!n) return; const id = uid();
-    setData((d) => ({ ...d, sections: d.sections.map((s) => s.id !== sectionId ? s : { ...s, mobs: (s.mobs || []).map((m) => m.id !== mobId ? m : { ...m, ferts: [...(m.ferts || []), { id, date: eggDate || todayISO(), type: "eggs", qty: n, unit: "eggs" }] }) }) }));
-    setLastLogged((s) => ({ ...s, [mobId]: id })); setEgg((s) => ({ ...s, [mobId]: "" })); };
   const addFeed = () => { const cost = Number(feedDraft.cost) || 0; const kg = feedDraft.kg === "" ? null : Number(feedDraft.kg); if (!cost && kg == null) return;
     ledgerWrite((L) => ({ ...L, feed: [...(L.feed || []), { id: uid(), date: feedDraft.date || todayISO(), cost, kg, note: feedDraft.note.trim() }] })); setFeedDraft({ date: todayISO(), cost: "", kg: "", note: "" }); };
   const addSale = () => { const eggs = Number(saleDraft.eggs) || 0; const amount = Number(saleDraft.amount) || 0; if (!eggs && !amount) return;
@@ -5425,20 +5455,7 @@ function EggLogger({ data, setData, display }) {
         {holdsNow.length > 0 && <div data-egg-hold-banner style={{ marginTop: 8, padding: "8px 10px", borderRadius: 9, background: hexA(C.beet, .1), border: `1px solid ${hexA(C.beet, .5)}`, fontSize: 12.5, color: C.ink, lineHeight: 1.5 }}>
           <strong style={{ color: C.beet }}>🚫 Eggs on hold — don't eat or sell:</strong> {holdsNow.map(({ s: x, h }) => `${x.name} (${h.ongoing ? "still feeding" : "until " + fmtDate(h.until)})`).join("; ")}
         </div>}
-        <div style={{ marginTop: 6, marginBottom: 8 }}><input type="date" value={eggDate} onChange={(e) => setEggDate(e.target.value)} style={{ ...inpS, width: "auto", fontSize: 12 }} /></div>
-        {chickenMobs.length === 0 ? <p style={{ fontSize: 12.5, color: C.muted, margin: 0 }}>No chicken mobs yet. Add one in Animals first.</p>
-          : chickenMobs.map(({ m, area, sectionId }) => { const enteredToday = (m.ferts || []).some((f) => f.type === "eggs" && f.date === todayISO()); const todayQty = (m.ferts || []).filter((f) => f.type === "eggs" && f.date === todayISO()).reduce((n, f) => n + (Number(f.qty) || 0), 0); const justE = lastLogged[m.id] ? (m.ferts || []).find((f) => f.id === lastLogged[m.id]) : null; return (
-            <div key={m.id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
-              <span style={{ flex: "1 1 120px", fontSize: 13, color: C.ink }}>{m.name || "Chickens"} <span style={{ color: C.muted, fontSize: 11 }}>· {area} · {mobHead(m)} birds</span>
-                {enteredToday && <span style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.fern, .16), color: C.fern, border: "none" }}><Check size={10} style={{ verticalAlign: -1 }} /> {todayQty} in today</span>}
-                {eggsHeldOn(sectionOf(sectionId), eggDate || todayISO()) && <span data-egg-held-chip style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.beet, .14), color: C.beet, border: "none" }}>🚫 on hold — not for eating</span>}</span>
-              <input type="number" min="0" step="1" value={egg[m.id] || ""} onChange={(e) => setEgg((s) => ({ ...s, [m.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && logEggs(sectionId, m.id)} placeholder="eggs" style={{ ...inpS, flex: "0 0 80px" }} />
-              <button onClick={() => logEggs(sectionId, m.id)} style={btn(C.harvest)}><Plus size={14} /></button>
-              {justE && mobHead(m) > 0 && assignOpen !== justE.id && (() => { const got = Object.values(justE.byHen || {}).reduce((n, v) => n + (Number(v) || 0), 0); return (
-                <button data-assign-btn onClick={() => setAssignOpen(justE.id)} style={{ ...btnOutline(C.fern), flexBasis: "100%", justifyContent: "center", padding: "6px 12px", fontSize: 12.5 }}>🐔 {got ? `Assigned ${got} of ${justE.qty} — change` : `Assign the ${justE.qty} egg${justE.qty === 1 ? "" : "s"} to hens`}</button>); })()}
-              {justE && assignOpen === justE.id && !showLog && <AssignEggs mob={m} qty={Number(justE.qty) || 0} value={justE.byHen} onSave={(v) => editEgg(sectionId, m.id, justE.id, { byHen: v })} onClose={() => setAssignOpen(null)} />}
-            </div>); })}
-        <p style={{ fontSize: 11, color: C.muted, margin: "8px 0 0" }}>A green ✓ means eggs have already been logged for today. The date above lets you back-date a collection.</p>
+        <EggCollect data={data} setData={setData} rows={chickenMobs} />
       </div>
 
       <button onClick={() => setShowMoney((v) => !v)} style={{ ...btnOutline(C.fern), justifyContent: "center" }}>{showMoney ? "▾ Hide" : "▸ Show"} feed, sales & bird costs</button>
