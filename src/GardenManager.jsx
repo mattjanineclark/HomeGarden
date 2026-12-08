@@ -500,7 +500,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-08 · build 160";
+const APP_BUILD = "2026-12-08 · build 161";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -3240,7 +3240,7 @@ function AreaStock({ data, setData, section, display }) {
                         <div key={fE.kind === "batch" ? fE.batch : fE.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: `1px solid ${C.line}` }}>
                           <span style={{ fontSize: 11.5, color: C.muted, minWidth: 78 }}>{fmtDate(fE.date)}</span>
                           <span style={{ flex: 1, fontSize: 13 }}>{STOCK_LOG[fE.type]?.icon} {STOCK_LOG[fE.type]?.label}{fE.what ? ` · ${fE.what}` : ""}{fE.qty != null ? ` — ${fE.qty}${fE.unit ? " " + fE.unit : ""}` : ""}{fE.kind === "batch" ? ` — applied to ${fE.n}` : ""}</span>
-                          <button onClick={() => fE.kind === "batch" ? removeBatch(m.id, fE.batch) : removeEntry(m.id, null, fE.id)} style={iconBtn}><Trash2 size={13} /></button>
+                          <ConfirmButton onConfirm={() => fE.kind === "batch" ? removeBatch(m.id, fE.batch) : removeEntry(m.id, null, fE.id)} style={{ ...iconBtn, color: C.beet }} armedLabel={fE.kind === "batch" ? `Delete from all ${fE.n}?` : "Delete?"}><Trash2 size={13} /></ConfirmButton>
                         </div>)) : <p style={{ fontSize: 12.5, color: C.muted, margin: "4px 0" }}>Nothing logged yet — bulk treatments and egg takings.</p>;
                     })()}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
@@ -3370,7 +3370,7 @@ function AreaStock({ data, setData, section, display }) {
                 <div key={fE.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderBottom: `1px solid ${C.line}` }}>
                   <span style={{ fontSize: 11, color: C.muted, minWidth: 74 }}>{fmtDate(fE.date)}</span>
                   <span style={{ flex: 1, fontSize: 12.5 }}>{STOCK_LOG[fE.type]?.icon} {STOCK_LOG[fE.type]?.product ? STOCK_LOG[fE.type].label : fE.what}{fE.qty != null ? ` — ${fE.qty}${fE.unit ? " " + fE.unit : ""}` : ""}{fE.batch ? " · mob" : ""}</span>
-                  {!fE.batch && <button onClick={() => removeEntry(selMob.id, openA.id, fE.id)} style={iconBtn}><Trash2 size={12} /></button>}
+                  {!fE.batch && <ConfirmButton onConfirm={() => removeEntry(selMob.id, openA.id, fE.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={12} /></ConfirmButton>}
                 </div>))}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 7 }}>
                 {allowedIndiv.map((kk) => { const v = STOCK_LOG[kk]; if (!v) return null; const onk = aType === kk; return (
@@ -3930,7 +3930,7 @@ function DetailPanel({ item, kind, patch, remove, close, display, extra, marker,
             <span style={{ fontSize: 11.5, color: C.muted, minWidth: 80 }}>{fmtDate(f.date)}</span>
             <span style={{ fontSize: 13, flexShrink: 0 }}>{tag.ic}</span>
             <span style={{ flex: 1, fontSize: 13 }}>{ty === "harvest" ? <>{f.qty != null ? <strong>{f.qty} {f.unit}</strong> : "picked"}{f.what ? ` — ${f.what}` : ""}</> : f.what}</span>
-            <button onClick={() => removeFert(f.id)} style={iconBtn}><Trash2 size={13} /></button>
+            <ConfirmButton onConfirm={() => removeFert(f.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
           </div>); })}
 
       <div style={{ display: "flex", gap: 5, marginTop: 8, marginBottom: 6 }}>
@@ -3961,13 +3961,13 @@ function DetailPanel({ item, kind, patch, remove, close, display, extra, marker,
 
       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
         {isPlanned ? (
-          <button onClick={remove} style={{ ...btn(C.beet), flex: 1, justifyContent: "center" }}><Trash2 size={14} /> Remove planned crop</button>
+          <ConfirmButton onConfirm={remove} style={{ ...btn(C.beet), flex: 1, justifyContent: "center" }} armedLabel="Tap again to remove it"><Trash2 size={14} /> Remove planned crop</ConfirmButton>
         ) : (<>
           {kind === "veg" && !item.removed && (
             <button onClick={() => patch({ removed: todayISO() })} style={{ ...btn(C.harvest), flex: 1, justifyContent: "center" }}><Check size={14} /> Mark cleared</button>
           )}
           {item.removed && <button onClick={() => patch({ removed: null })} style={{ ...btnOutline(C.fern), flex: 1, justifyContent: "center" }}>Un-clear</button>}
-          {kind === "veg" && <button onClick={remove} style={btnOutline(C.beet)}><Trash2 size={14} /></button>}
+          {kind === "veg" && <ConfirmButton onConfirm={remove} style={btnOutline(C.beet)} armedLabel={(item.ferts || []).length ? "Delete planting + its log?" : "Delete planting?"}><Trash2 size={14} /></ConfirmButton>}
         </>)}
       </div>
       {isPlanned && item.prevId && <p style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>Removing this hands the cell back to the crop before it, so it runs through this period again and you can re-plan its successor.</p>}
@@ -5136,7 +5136,7 @@ function MeatLogger({ data, setData, display }) {
                         <input type="number" min="0" step="any" value={e.qty ?? ""} onChange={(ev) => edit(e.id, { qty: ev.target.value === "" ? null : Number(ev.target.value) })} placeholder="weight" style={{ ...inpS, flex: "0 0 70px" }} />
                         <select value={e.unit || "kg"} onChange={(ev) => edit(e.id, { unit: ev.target.value })} style={{ ...inpS, flex: "0 0 auto", width: "auto", fontSize: 12 }}>{["kg", "g", "lb"].map((u) => <option key={u} value={u}>{u}</option>)}</select>
                         <span style={{ flex: 1 }} />
-                        <button onClick={() => remove(e.id)} style={iconBtn}><Trash2 size={13} /></button>
+                        <ConfirmButton onConfirm={() => remove(e.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
                       </div>
                       <div style={{ fontSize: 11, color: C.muted }}><strong style={{ color: C.ink, fontWeight: 600 }}>{e.animal}</strong>{e.klass ? ` · ${e.klass}` : ""} · {SPECIES[e.species]?.label || e.species}</div>
                       <input value={e.note || ""} onChange={(ev) => edit(e.id, { note: ev.target.value || undefined })} placeholder="add a comment…" style={{ ...inpS, fontSize: 12, color: C.muted }} />
@@ -5288,7 +5288,7 @@ function PlantLogger({ data, setData, display }) {
                       <input type="number" min="0" step="any" value={e.qty ?? ""} onChange={(ev) => editHarv(e, { qty: ev.target.value === "" ? null : Number(ev.target.value) })} placeholder="qty" style={{ ...inpS, flex: "0 0 64px" }} />
                       <select value={e.unit || "handful"} onChange={(ev) => editHarv(e, { unit: ev.target.value })} style={{ ...inpS, flex: "0 0 auto", width: "auto", fontSize: 12 }}>{H_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</select>
                       <span style={{ flex: 1 }} />
-                      <button onClick={() => removeHarv(e)} style={iconBtn}><Trash2 size={13} /></button>
+                      <ConfirmButton onConfirm={() => removeHarv(e)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
                     </div>
                     <div style={{ fontSize: 11, color: C.muted }}><strong style={{ color: C.ink, fontWeight: 600 }}>{e.plant}</strong> · {e.where}</div>
                     <input value={e.what || ""} onChange={(ev) => editHarv(e, { what: ev.target.value || undefined })} placeholder="add a comment…" style={{ ...inpS, fontSize: 12, color: C.muted }} />
@@ -5544,7 +5544,7 @@ function EggLogger({ data, setData, display }) {
                       {e.src === "purchase" && <><span style={{ fontSize: 13 }}>🐔</span><input type="number" min="0" step="1" value={e.birds ?? ""} onChange={(ev) => editLedger("purchases", e.id, { birds: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 56px" }} title="birds" /><span style={{ fontSize: 11, color: C.muted }}>bought</span><span style={{ fontSize: 11, color: C.muted }}>$</span><input type="number" min="0" step="any" value={e.cost ?? ""} onChange={(ev) => editLedger("purchases", e.id, { cost: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 64px" }} title="$ cost" /></>}
                       {e.src === "birdSale" && <><span style={{ fontSize: 13 }}>🐓</span><input type="number" min="0" step="1" value={e.birds ?? ""} onChange={(ev) => editLedger("birdSales", e.id, { birds: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 56px" }} title="birds" /><span style={{ fontSize: 11, color: C.muted }}>sold</span><span style={{ fontSize: 11, color: C.muted }}>$</span><input type="number" min="0" step="any" value={e.amount ?? ""} onChange={(ev) => editLedger("birdSales", e.id, { amount: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 64px" }} title="$ in" /></>}
                       <span style={{ flex: 1 }} />
-                      <button onClick={removeRow} style={iconBtn}><Trash2 size={13} /></button>
+                      <ConfirmButton onConfirm={removeRow} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
                     </div>
                     <input value={e.note || ""} onChange={(ev) => saveNote(ev.target.value)} placeholder="add a comment…" style={{ ...inpS, fontSize: 12, color: C.muted }} />
                     {e.src === "collected" && assignOpen === e.id && <AssignEggs mob={e.mob} qty={Number(e.qty) || 0} value={e.byHen} onSave={(v) => editEgg(e.sectionId, e.mobId, e.id, { byHen: v })} onClose={() => setAssignOpen(null)} />}
@@ -5982,7 +5982,7 @@ function ReportView({ data, setData, month, hemi, display }) {
           {ledgerRows.length > 0 && <><div style={{ fontSize: 11.5, color: C.muted, fontWeight: 600, margin: "8px 0 2px" }}>Entries <span style={{ fontSize: 11, fontWeight: 400 }}>(add from Gather &amp; care)</span></div>
             {ledgerRows.slice(0, 40).map((x) => (<div key={x.kind + x.id} style={{ ...row, fontSize: 12.5, display: "flex", alignItems: "center", gap: 6 }}>
               <span style={{ flex: 1 }}>· {fmtDate(x.date)} — {x.kind === "feed" ? `🌾 Feed ${money(x.cost)}${x.kg ? ` · ${x.kg}kg` : ""}` : x.kind === "purchases" ? `🐔 Bought ${x.birds || 0} ${money(x.cost)}` : x.kind === "birdSales" ? `🐓 Sold ${x.birds || 0} ${money(x.amount)}` : `🥚 Sold ${x.eggs} eggs ${money(x.amount)}`}{x.note ? ` — ${x.note}` : ""}</span>
-              <button onClick={() => removeLedger(x.kind, x.id)} style={iconBtn}><Trash2 size={12} /></button>
+              <ConfirmButton onConfirm={() => removeLedger(x.kind, x.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={12} /></ConfirmButton>
             </div>))}</>}
         </StatCard>}
 
