@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Map, Sprout, RefreshCw, CalendarDays, Plus, Trash2, X, Upload, Leaf, Apple,
   TreeDeciduous, Sun, AlertTriangle, Check, Info, Ruler, ChevronLeft, Grid3x3,
-  Home, Scissors, Droplets, Clock, Cherry, ZoomIn, ZoomOut, Compass as Compass2, CloudSun, Settings, Pencil, ArrowRight, Search, FileText, Printer, RotateCw, Undo2, Fence, Egg, Bird, Move, Crosshair
+  Home, Scissors, Droplets, Clock, Cherry, ZoomIn, ZoomOut, Compass as Compass2, CloudSun, Settings, Pencil, ArrowRight, Search, FileText, Printer, RotateCw, Undo2, Fence, Egg, Bird, Move, Crosshair, EyeOff
 } from "lucide-react";
 
 /* ------------------------------------------------------------------ *
@@ -302,6 +302,38 @@ function intervalStatus(mob, task) {
   const nextDk = dayKey(new Date(last)) + span;
   return { never: false, due: today >= nextDk, overdue: today - nextDk, dueIn: nextDk - today, last };
 }
+// ---- coop care: things done to a whole coop rather than to one hen ----
+// section.coopLog = [{ id, type:"grit", date } | { id, type:"hold", what, start, last|null, days }]
+// A hold is treated feed that means "don't eat the eggs for a while". It starts the day she starts feeding it and runs until `days` days after
+// the LAST day it was fed. While `last` is null she is still feeding it, so there is no end date yet.
+const coopLogOf = (s) => Array.isArray(s && s.coopLog) ? s.coopLog : [];
+const holdEnd = (h) => h.last ? addDays(h.last, Math.max(0, Number(h.days) || 0)) : null; // the last day eggs are held (null = still feeding)
+const holdCovers = (h, iso) => { const d = dayStr(iso); return !!d && !!h.start && d >= dayStr(h.start) && (!h.last || d <= holdEnd(h)); };
+const eggsHeldOn = (s, iso) => coopLogOf(s).some((e) => e.type === "hold" && holdCovers(e, iso));
+// what is stopping the eggs being eaten from this coop right now (null when nothing is)
+function holdSummary(s, today = todayISO()) {
+  const hs = coopLogOf(s).filter((e) => e.type === "hold" && holdCovers(e, today)); if (!hs.length) return null;
+  const ongoing = hs.find((h) => !h.last);
+  if (ongoing) return { ongoing: true, until: null, what: ongoing.what, hold: ongoing };
+  const until = hs.map(holdEnd).sort().pop(); const hold = hs.find((h) => holdEnd(h) === until);
+  return { ongoing: false, until, what: hold.what, hold };
+}
+const lastGrit = (s) => coopLogOf(s).filter((e) => e.type === "grit" && e.date).map((e) => dayStr(e.date)).sort().pop() || null;
+const agoLabel = (iso) => { const n = daysBetween(iso, todayISO());
+  return n <= 0 ? "today" : n === 1 ? "yesterday" : n < 14 ? `${n} days ago` : n < 60 ? `${Math.round(n / 7)} weeks ago` : `${Math.round(n / 30)} months ago`; };
+// tidy whatever was saved: drop broken entries, keep dates as plain YYYY-MM-DD, keep the days sensible
+function cleanCoopLog(list) {
+  const iso = (v) => /^\d{4}-\d{2}-\d{2}/.test(String(v || "")) ? dayStr(v) : null; const out = []; const seen = new Set();
+  (Array.isArray(list) ? list : []).forEach((e) => { if (!e || typeof e !== "object") return;
+    const id = e.id && !seen.has(e.id) ? e.id : uid(); seen.add(id);
+    if (e.type === "grit") { const date = iso(e.date); if (date) out.push({ id, type: "grit", date }); }
+    else if (e.type === "hold") { const start = iso(e.start); if (!start) return; let last = iso(e.last); if (last && last < start) last = start;
+      out.push({ id, type: "hold", what: String(e.what || "").slice(0, 80), start, last, days: Math.min(365, Math.max(0, Math.round(Number(e.days) || 0))) }); } });
+  return out;
+}
+// eggs a coop's journal says were laid on a date it was on hold
+const heldEggsIn = (s) => (s.mobs || []).filter((m) => m.species === "chicken").reduce((n, m) => n + (m.ferts || []).filter((f) => f.type === "eggs" && f.qty != null && eggsHeldOn(s, f.date)).reduce((q, f) => q + (Number(f.qty) || 0), 0), 0);
+
 // livestock journal entry kinds
 const STOCK_LOG = {
   health: { label: "Health / treatment", icon: "💉" },
@@ -468,7 +500,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-07 · build 157";
+const APP_BUILD = "2026-12-08 · build 158";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -582,11 +614,13 @@ function normalize(d) {
     return { ...rest, beds: (rest.beds || []).map((b) => { const { bg: bbg, bgAR: bbgAR, ...brest } = b; return brest; }) }; });
   base.eggLedger = { feed: (base.eggLedger?.feed) || [], sales: (base.eggLedger?.sales) || [], purchases: (base.eggLedger?.purchases) || [], birdSales: (base.eggLedger?.birdSales) || [] };
   base.skips = base.skips || {};
+  base.ignored = base.ignored || {};
   base.stockDone = base.stockDone || {};
   { const _td = todayISO(); base.snoozes = Object.fromEntries(Object.entries(base.snoozes || {}).filter(([, v]) => typeof v === "string" && v >= _td)); }
   base.viewMode = base.viewMode || "auto"; base.phoneLanding = base.phoneLanding || "season";
   base.sections = pruneEmptyMobs(base.sections);
   base.sections = base.sections.map((s) => (s.kind === "paddock" && s.breaks) ? { ...s, breaks: cleanBreakList(s.breaks) } : s);
+  base.sections = base.sections.map((s) => s.coopLog ? { ...s, coopLog: cleanCoopLog(s.coopLog) } : s);
   return base;
 }
 
@@ -2855,6 +2889,107 @@ function BreedSelect({ species, value, onChange, options, remember, placeholder 
     </select>);
 }
 
+// Whole-coop care for a chicken coop: when the flock last had grit, and treated feed that means "don't eat the eggs for a while"
+function CoopCare({ data, setData, section }) {
+  const log = coopLogOf(section);
+  const today = todayISO();
+  const write = (fn) => setData((d) => ({ ...d, sections: d.sections.map((x) => x.id !== section.id ? x : { ...x, coopLog: fn(coopLogOf(x)) }) }));
+  const [gritPick, setGritPick] = useState(null);       // null | a date being chosen for "another day"
+  const [showAllGrit, setShowAllGrit] = useState(false);
+  const [form, setForm] = useState(null);               // null | the new treated-feed form
+  const [showPast, setShowPast] = useState(false);
+  const grits = log.filter((e) => e.type === "grit").sort((a, b) => b.date.localeCompare(a.date));
+  const holds = log.filter((e) => e.type === "hold").sort((a, b) => b.start.localeCompare(a.start));
+  const last = grits[0]?.date || null;
+  const hold = holdSummary(section, today);
+  const addGrit = (date) => { const d = date || today; write((L) => L.some((e) => e.type === "grit" && e.date === d) ? L : [...L, { id: uid(), type: "grit", date: d }]); setGritPick(null); };
+  const removeLog = (id) => write((L) => L.filter((e) => e.id !== id));
+  const patchHold = (id, patch) => write((L) => L.map((e) => e.id !== id ? e : { ...e, ...patch }));
+  const formDays = form && form.days !== "" ? Math.round(Number(form.days)) : null;
+  const formOk = form && formDays != null && formDays >= 0 && form.start && (form.still || (form.last && form.last >= form.start));
+  const saveForm = () => { if (!formOk) return;
+    write((L) => [...L, { id: uid(), type: "hold", what: form.what.trim(), start: form.start, last: form.still ? null : form.last, days: formDays }]); setForm(null); };
+  const holdLine = (h) => { const end = holdEnd(h);
+    return h.last ? `${fmtDate(h.start)} → fed to ${fmtDate(h.last)} · held ${h.days} day${h.days === 1 ? "" : "s"} after → eggs OK from ${fmtDate(addDays(end, 1))}` : `${fmtDate(h.start)} → still feeding · hold ${h.days} day${h.days === 1 ? "" : "s"} after the last feed`; };
+  const pastHolds = holds.filter((h) => !holdCovers(h, today));
+  if (!(section.mobs || []).some((m) => m.species === "chicken") && !log.length) return null;
+  return (
+    <div style={{ ...card, padding: 12, marginBottom: 14 }}>
+      <strong style={{ fontSize: 14, color: C.fernDk }}>Coop care</strong>
+      <p style={{ fontSize: 11.5, color: C.muted, margin: "2px 0 10px", lineHeight: 1.5 }}>Things you do for the whole coop, not one hen.</p>
+
+      {/* egg hold */}
+      <div data-coop-hold style={{ border: `1px solid ${hold ? hexA(C.beet, .55) : C.line}`, background: hold ? hexA(C.beet, .08) : C.panel2, borderRadius: 10, padding: "9px 10px" }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: hold ? C.beet : C.fernDk }}>🚫 Treated feed — egg hold</div>
+        {hold ? (<>
+          <div style={{ fontSize: 13, color: C.ink, marginTop: 4, lineHeight: 1.5 }}>
+            <strong>Don't eat or sell these eggs.</strong>{hold.what ? ` ${hold.what}.` : ""}{" "}
+            {hold.ongoing ? "Still being fed — the hold only starts counting down once you finish." : `Hold lasts until ${fmtDate(hold.until)} (eggs OK from ${fmtDate(addDays(hold.until, 1))}).`}
+          </div>
+          {hold.ongoing && <button onClick={() => patchHold(hold.hold.id, { last: today < hold.hold.start ? hold.hold.start : today })} style={{ ...btn(C.fern), marginTop: 8, padding: "6px 12px", fontSize: 12.5 }}><Check size={13} /> Finished feeding it today</button>}
+        </>) : <div style={{ fontSize: 12.5, color: C.muted, marginTop: 3 }}>No egg hold right now — eggs are fine to eat.</div>}
+        {!form && <button onClick={() => setForm({ what: "", start: today, days: "", still: true, last: today })} style={{ ...btnOutline(hold ? C.beet : C.fern), marginTop: 8, padding: "6px 12px", fontSize: 12.5 }}><Plus size={13} /> Start treated feed…</button>}
+        {form && (
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${C.line}` }}>
+            <label style={lblS}>What is it? (optional)</label>
+            <input value={form.what} onChange={(e) => setForm((f) => ({ ...f, what: e.target.value }))} placeholder="e.g. wormer feed" style={inpS} />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+              <span style={{ flex: "1 1 130px" }}><label style={lblS}>First fed</label><input type="date" value={form.start} onChange={(e) => setForm((f) => ({ ...f, start: e.target.value }))} style={{ ...inpS, fontSize: 12 }} /></span>
+              <span style={{ flex: "1 1 130px" }}><label style={lblS}>Hold eggs for how many days after the last feed?</label><input type="number" inputMode="numeric" min="0" step="1" value={form.days} onChange={(e) => setForm((f) => ({ ...f, days: e.target.value }))} placeholder="days" style={inpS} /></span>
+            </div>
+            <p style={{ fontSize: 11, color: C.muted, margin: "4px 0 6px", lineHeight: 1.45 }}>Use the egg withholding period on the product's label — it isn't the same for every product.</p>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              {[[true, "Still feeding it"], [false, "Already finished"]].map(([v, l]) => <button key={l} onClick={() => setForm((f) => ({ ...f, still: v }))} style={{ ...chip, cursor: "pointer", padding: "5px 11px", background: form.still === v ? C.fern : "#fff", color: form.still === v ? "#fff" : C.muted, border: `1px solid ${form.still === v ? C.fern : C.line}` }}>{l}</button>)}
+              {!form.still && <><span style={{ fontSize: 11.5, color: C.muted }}>last fed</span><input type="date" value={form.last} onChange={(e) => setForm((f) => ({ ...f, last: e.target.value }))} style={{ ...inpS, width: "auto", fontSize: 12 }} /></>}
+            </div>
+            <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+              <button onClick={saveForm} disabled={!formOk} style={{ ...btn(formOk ? C.fern : C.muted), opacity: formOk ? 1 : .55, cursor: formOk ? "pointer" : "default" }}><Check size={13} /> Start egg hold</button>
+              <button onClick={() => setForm(null)} style={btnOutline(C.muted)}>Cancel</button>
+            </div>
+          </div>)}
+        {holds.length > 0 && <div style={{ marginTop: 8 }}>
+          {holds.filter((h) => holdCovers(h, today)).map((h) => (
+            <div key={h.id} style={{ display: "flex", gap: 6, alignItems: "flex-start", padding: "5px 0", borderTop: `1px solid ${C.line}`, fontSize: 12, color: C.ink }}>
+              <span style={{ flex: 1, lineHeight: 1.45 }}>{h.what ? <strong>{h.what} · </strong> : null}{holdLine(h)}
+                <span style={{ display: "block", marginTop: 3 }}><span style={{ fontSize: 11, color: C.muted }}>Hold days after last feed </span><NumApplyField value={h.days} unit="days" onApply={(n) => patchHold(h.id, { days: Math.min(365, Math.max(0, Math.round(n))) })} /></span></span>
+              <ConfirmButton onConfirm={() => removeLog(h.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
+            </div>))}
+          {pastHolds.length > 0 && <>
+            <button onClick={() => setShowPast((v) => !v)} style={{ ...linkBtn, fontSize: 12, marginTop: 4 }}>{showPast ? "Hide" : "Show"} {pastHolds.length} earlier hold{pastHolds.length === 1 ? "" : "s"} {showPast ? "▾" : "▸"}</button>
+            {showPast && pastHolds.map((h) => (
+              <div key={h.id} style={{ display: "flex", gap: 6, alignItems: "flex-start", padding: "5px 0", borderTop: `1px solid ${C.line}`, fontSize: 12, color: C.muted }}>
+                <span style={{ flex: 1, lineHeight: 1.45 }}>{h.what ? <strong>{h.what} · </strong> : null}{holdLine(h)}</span>
+                <ConfirmButton onConfirm={() => removeLog(h.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
+              </div>))}
+          </>}
+        </div>}
+      </div>
+
+      {/* grit */}
+      <div data-coop-grit style={{ border: `1px solid ${C.line}`, background: C.panel2, borderRadius: 10, padding: "9px 10px", marginTop: 10 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: C.fernDk }}>🪨 Grit</div>
+        <div style={{ fontSize: 13, color: C.ink, marginTop: 3 }}>{last ? <>Last given <strong>{fmtDate(last)}</strong> · {agoLabel(last)}</> : <span style={{ color: C.muted }}>Not logged yet.</span>}</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
+          <button onClick={() => addGrit(today)} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}><Check size={13} /> Gave grit today</button>
+          {gritPick == null
+            ? <button onClick={() => setGritPick(today)} style={{ ...btnOutline(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Another day…</button>
+            : <><input type="date" value={gritPick} max={today} onChange={(e) => setGritPick(e.target.value)} style={{ ...inpS, width: "auto", fontSize: 12 }} />
+                <button onClick={() => gritPick && addGrit(gritPick)} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Save</button>
+                <button onClick={() => setGritPick(null)} style={iconBtn}><X size={14} /></button></>}
+        </div>
+        {grits.length > 1 && <>
+          <button onClick={() => setShowAllGrit((v) => !v)} style={{ ...linkBtn, fontSize: 12, marginTop: 6 }}>{showAllGrit ? "Hide" : "Show"} earlier times {showAllGrit ? "▾" : "▸"}</button>
+          {showAllGrit && grits.slice(1).map((g) => (
+            <div key={g.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0", borderTop: `1px solid ${C.line}`, fontSize: 12, color: C.muted }}>
+              <span style={{ flex: 1 }}>{fmtDate(g.date)}</span>
+              <ConfirmButton onConfirm={() => removeLog(g.id)} style={{ ...iconBtn, color: C.beet }} armedLabel="Delete?"><Trash2 size={13} /></ConfirmButton>
+            </div>))}
+        </>}
+        {grits.length === 1 && <div style={{ marginTop: 4 }}><ConfirmButton onConfirm={() => removeLog(grits[0].id)} style={{ ...linkBtn, color: C.muted, fontSize: 11.5 }} armedLabel="Tap again to remove it">Remove this entry</ConfirmButton></div>}
+      </div>
+    </div>);
+}
+
 function AreaStock({ data, setData, section, display }) {
   const k = SECTION_KINDS[section.kind];
   const KindIcon = k.icon;
@@ -2976,6 +3111,7 @@ function AreaStock({ data, setData, section, display }) {
   return (
     <div>
       {k.grazes && <PaddockBreaks data={data} setData={setData} section={section} />}
+      {section.kind === "coop" && <CoopCare data={data} setData={setData} section={section} />}
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
         {/* LEFT — mobs, expanding inline */}
         <div style={{ flex: "1 1 340px", minWidth: 300 }}>
@@ -3171,6 +3307,9 @@ function AreaStock({ data, setData, section, display }) {
                 <input value={openA.name} onChange={(e) => patchIndividual(selMob.id, openA.id, { name: e.target.value })} style={{ ...inpS, fontFamily: display, fontSize: 16, fontWeight: 600, flex: 1 }} />
                 <button onClick={() => setOpenAnimal(null)} style={iconBtn}><X size={16} /></button>
               </div>
+              {selMob.species === "chicken" && (() => { const mine = (selMob.ferts || []).filter((f) => f.type === "eggs" && f.byHen && Number(f.byHen[openA.id]) > 0);
+                const tot = mine.reduce((n, f) => n + Number(f.byHen[openA.id]), 0); const recent = mine.filter((f) => daysBetween(f.date, todayISO()) <= 30).reduce((n, f) => n + Number(f.byHen[openA.id]), 0);
+                return <div data-hen-eggs style={{ fontSize: 12, color: tot ? C.fernDk : C.muted, margin: "-2px 0 8px" }}>🥚 {tot ? <><strong>{tot}</strong> egg{tot === 1 ? "" : "s"} credited to {openA.name} · {recent} in the last 30 days</> : "No eggs credited to this hen yet — when you log eggs, tap “Assign to hens”."}</div>; })()}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <div style={{ flex: "1 1 110px" }}><label style={lblS}>Class</label>
                   <select value={openA.klass || ""} onChange={(e) => patchIndividual(selMob.id, openA.id, { klass: e.target.value })} style={inpS}>
@@ -3875,6 +4014,7 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
   const lib = useLib();
   const [showSkipped, setShowSkipped] = useState(false);
   const [jobModal, setJobModal] = useState(null);
+  const [jobDate, setJobDate] = useState(null); // { mode: "later" | "done", value } — a date being picked in the job sheet
   const [plantNow, setPlantNow] = useState(null); // { pid, date } inline "mark planted" chooser
   const sowable = lib.veg.filter((v) => (v.sow || []).includes(month));
   const seasonName = seasonOf(month, hemi).toLowerCase();
@@ -3894,17 +4034,22 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
 
   const harvests = [], planned = [], care = [];
   const careSeen = new Set();
-  const addCare = (o) => { const key = `${o.what}|${o.where}`; if (careSeen.has(key)) return; careSeen.add(key); care.push({ ...o, key }); };
+  const addCare = (o) => { const key = o.key || `${o.what}|${o.where}`; if (careSeen.has(key)) return; careSeen.add(key); care.push({ ...o, key }); };
   const skips = data.skips || {};
   const snoozes = data.snoozes || {};
   const firstNextMonthDk = dayKey(new Date(today.getFullYear() + (month === 12 ? 1 : 0), month % 12, 1));
   const skip = (key) => setData((d) => ({ ...d, skips: { ...(d.skips || {}), [key]: curYM } }));
   const unskip = (key) => setData((d) => { const s = { ...(d.skips || {}) }; delete s[key]; return { ...d, skips: s }; });
-  const snooze = (item, days) => { const cap = (item.dueDk != null && item.dueDk > tk) ? item.dueDk : (tk + days);
-    const untilDk = Math.max(tk + 1, Math.min(tk + days, cap));
-    const untilISO = isoOf(new Date(untilDk * 86400000));
-    setData((d) => ({ ...d, snoozes: { ...(d.snoozes || {}), [item.key]: untilISO } })); setSnoozeKey(null); };
+  const ignored = data.ignored || {};
+  const ignore = (key) => setData((d) => ({ ...d, ignored: { ...(d.ignored || {}), [key]: true } }));
+  const unignore = (key) => setData((d) => { const s = { ...(d.ignored || {}) }; delete s[key]; return { ...d, ignored: s }; });
   const unsnooze = (key) => setData((d) => { const s = { ...(d.snoozes || {}) }; delete s[key]; return { ...d, snoozes: s }; });
+  // "not ready yet" until a chosen day. A job that isn't due yet never hides past its due date; one that is due can wait as long as you like.
+  const snoozeUntil = (item, iso) => { if (!iso) return; const want = dayKey(new Date(iso)); const cap = (item.dueDk != null && item.dueDk > tk) ? item.dueDk : Infinity;
+    const untilDk = Math.max(tk + 1, Math.min(want, cap)); setData((d) => ({ ...d, snoozes: { ...(d.snoozes || {}), [item.key]: isoOf(new Date(untilDk * 86400000)) } })); };
+  // "skip this time": a repeating job skips this round (back after one more interval); a seasonal one skips for the rest of the month
+  const skipRound = (item) => { if (!item.span) { skip(item.key); return; }
+    const base = (item.dueDk != null && item.dueDk > tk) ? item.dueDk : tk; setData((d) => ({ ...d, snoozes: { ...(d.snoozes || {}), [item.key]: isoOf(new Date((base + item.span) * 86400000)) } })); };
   const patchBedPlantings = (sid, bid, fn) => setData((d) => ({ ...d, sections: d.sections.map((s) => s.id !== sid ? s : { ...s, beds: (s.beds || []).map((b) => b.id !== bid ? b : { ...b, plantings: fn(b.plantings || []) }) }) }));
   const plantedOn = (sid, bid, pid, date) => patchBedPlantings(sid, bid, (pl) => pl.map((p) => p.id === pid ? { ...p, planted: date || todayISO(), planned: false, confirmed: true } : p));
   const cancelPlanting = (sid, bid, pid) => patchBedPlantings(sid, bid, (pl) => { const B = pl.find((p) => p.id === pid); let next = pl.filter((p) => p.id !== pid);
@@ -3963,8 +4108,9 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
         if (!soonDue) return;
         const who = `${mobHead(m)} ${m.klass}${m.name ? ` · ${m.name}` : ""}`;
         const label = st.never ? "not done yet" : st.due ? (st.overdue > 0 ? `overdue ${st.overdue}d` : "due now") : `in ${st.dueIn}d`;
-        addCare({ icon: tIcon(t.name), what: `${t.name} — ${who}`, detail: `${t.detail}${st.last ? ` · last done ${fmtDate(st.last)}` : ""}`, where: s.name, due: st.due, dueDk: st.due ? tk : (st.dueIn != null ? tk + st.dueIn : tk), go: { kind: "stock", sectionId: s.id },
-          tag: label, done: () => setData((d) => ({ ...d, sections: d.sections.map((x) => x.id !== s.id ? x : { ...x, mobs: (x.mobs || []).map((mm) => mm.id !== m.id ? mm : { ...mm, ferts: [...(mm.ferts || []), { id: uid(), date: todayISO(), type: "task", task: t.name, what: t.name }] }) }) })) });
+        const logDone = (date) => setData((d) => ({ ...d, sections: d.sections.map((x) => x.id !== s.id ? x : { ...x, mobs: (x.mobs || []).map((mm) => mm.id !== m.id ? mm : { ...mm, ferts: [...(mm.ferts || []), { id: uid(), date: date || todayISO(), type: "task", task: t.name, what: t.name }] }) }) }));
+        addCare({ key: `stock|${m.id}|${t.name}`, span: (t.every || 1) * (TASK_UNIT_DAYS[t.unit] || 1), icon: tIcon(t.name), what: `${t.name} — ${who}`, detail: `${t.detail}${st.last ? ` · last done ${fmtDate(st.last)}` : ""}`, where: s.name, due: st.due, dueDk: st.due ? tk : (st.dueIn != null ? tk + st.dueIn : tk), go: { kind: "stock", sectionId: s.id },
+          tag: label, done: () => logDone(todayISO()), doneOn: logDone });
       });
     }));
   })();
@@ -3993,15 +4139,27 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
   });
 
   const isSnoozed = (t) => snoozes[t.key] && tk < dayKey(new Date(snoozes[t.key]));
-  const liveCare = care.filter((t) => skips[t.key] !== curYM && !isSnoozed(t));
-  const skippedCare = care.filter((t) => skips[t.key] === curYM);
-  const snoozedCare = care.filter((t) => skips[t.key] !== curYM && isSnoozed(t));
-  const hiddenCount = skippedCare.length + snoozedCare.length;
+  const ignoredCare = care.filter((t) => ignored[t.key]);
+  const liveCare = care.filter((t) => !ignored[t.key] && skips[t.key] !== curYM && !isSnoozed(t));
+  const skippedCare = care.filter((t) => !ignored[t.key] && skips[t.key] === curYM);
+  const snoozedCare = care.filter((t) => !ignored[t.key] && skips[t.key] !== curYM && isSnoozed(t));
+  const hiddenCount = skippedCare.length + snoozedCare.length + ignoredCare.length;
 
   return (
     <div>
       <h2 style={h2(display)}>Do now — {MONTHS[month-1]}</h2>
       <p style={{ color: C.muted, fontSize: 13.5, marginTop: -4, marginBottom: 16, lineHeight: 1.5 }}>Everything coming up across your patch: harvests, anything you've queued for the future, tree & berry care this {seasonName}, plus what to sow and the seasonal jobs.</p>
+
+      {(() => { const holds = data.sections.map((x) => ({ x, h: holdSummary(x) })).filter((z) => z.h); if (!holds.length) return null;
+        return (
+        <div data-donow-hold style={{ marginBottom: 14, padding: "10px 12px", borderRadius: 12, background: hexA(C.beet, .09), border: `1px solid ${hexA(C.beet, .5)}` }}>
+          <strong style={{ fontSize: 14, color: C.beet }}>🚫 Eggs on hold — don't eat or sell</strong>
+          {holds.map(({ x, h }) => (
+            <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, fontSize: 13, color: C.ink }}>
+              <span style={{ flex: 1, lineHeight: 1.45 }}><strong>{x.name}</strong>{h.what ? ` · ${h.what}` : ""} — {h.ongoing ? "still feeding it" : `until ${fmtDate(h.until)}`}</span>
+              <button onClick={() => goTo({ kind: "stock", sectionId: x.id })} style={{ ...btnOutline(C.beet), padding: "4px 10px", fontSize: 12 }}>Open</button>
+            </div>))}
+        </div>); })()}
 
       <div style={{ display: "grid", gap: 14, gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))" }}>
         <Panel title="Coming harvests" icon={Apple}>
@@ -4053,10 +4211,10 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
                 <ChevronLeft size={14} color={C.muted} style={{ transform: "rotate(180deg)", flexShrink: 0 }} />
               </div>
               <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.4, marginTop: 2 }}>{t.detail} · {t.where}</div>
-            </button>); }) : <p style={pMuted}>{hiddenCount ? "Everything's either done, snoozed or skipped for now." : "Nothing due this month or next for the plants and stock you've placed. Tasks come from each plant's settings and the Stock guide."}</p>}
+            </button>); }) : <p style={pMuted}>{hiddenCount ? "Everything's either done, put off, skipped or ignored for now." : "Nothing due this month or next for the plants and stock you've placed. Tasks come from each plant's settings and the Stock guide."}</p>}
           {hiddenCount > 0 && (
             <div style={{ marginTop: 10, paddingTop: 8, borderTop: `1px solid ${C.line}` }}>
-              <button onClick={() => setShowSkipped((v) => !v)} style={{ ...linkBtn, fontSize: 12 }}>{showSkipped ? "Hide" : "Show"} {hiddenCount} snoozed/skipped {showSkipped ? "▾" : "▸"}</button>
+              <button onClick={() => setShowSkipped((v) => !v)} style={{ ...linkBtn, fontSize: 12 }}>{showSkipped ? "Hide" : "Show"} {hiddenCount} put off / skipped / ignored {showSkipped ? "▾" : "▸"}</button>
               {showSkipped && <>
                 {snoozedCare.map((t) => (
                   <div key={t.key} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0", fontSize: 12.5, color: C.muted }}>
@@ -4068,6 +4226,11 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
                   <div key={t.key} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0", fontSize: 12.5, color: C.muted }}>
                     <span style={{ flex: 1, textDecoration: "line-through", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.what}</span>
                     <button onClick={() => unskip(t.key)} style={{ ...chip, cursor: "pointer", padding: "2px 9px", background: hexA(C.fern, .12), color: C.fernDk, border: "none" }}><RotateCw size={10} style={{ verticalAlign: -1 }} /> restore</button>
+                  </div>))}
+                {ignoredCare.map((t) => (
+                  <div key={t.key} data-ignored-row style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0", fontSize: 12.5, color: C.muted }}>
+                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.what} <span style={{ fontSize: 11 }}>· ignored</span></span>
+                    <button onClick={() => unignore(t.key)} style={{ ...chip, cursor: "pointer", padding: "2px 9px", background: hexA(C.fern, .12), color: C.fernDk, border: "none" }}><RotateCw size={10} style={{ verticalAlign: -1 }} /> bring back</button>
                   </div>))}
               </>}
             </div>)}
@@ -4102,10 +4265,10 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
         </Panel>
       </div>
 
-      {jobModal && (() => { const t = jobModal; const Ic = t.icon; const close = () => setJobModal(null);
+      {jobModal && (() => { const t = jobModal; const Ic = t.icon; const close = () => { setJobModal(null); setJobDate(null); };
         return (
         <div onClick={close} style={{ position: "fixed", inset: 0, background: "rgba(20,28,22,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60 }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ ...card, width: 360, maxWidth: "100%" }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ ...card, width: 360, maxWidth: "100%", maxHeight: "92vh", overflowY: "auto" }}>
             <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
               <Ic size={18} color={t.due ? C.harvest : C.fern} style={{ marginTop: 2, flexShrink: 0 }} />
               <div style={{ flex: 1 }}>
@@ -4115,16 +4278,34 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
               <button onClick={close} style={iconBtn}><X size={18} /></button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
+            <div data-job-sheet style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
               {t.done && <button onClick={() => { t.done(); close(); }} style={{ ...btn(C.fern), justifyContent: "center" }}><Check size={15} /> Mark done</button>}
+              {t.doneOn && (jobDate && jobDate.mode === "done"
+                ? <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 12, color: C.muted }}>Done on</span>
+                    <input type="date" value={jobDate.value} max={todayISO()} onChange={(e) => setJobDate({ mode: "done", value: e.target.value })} style={{ ...inpS, width: "auto", fontSize: 12 }} />
+                    <button onClick={() => { if (jobDate.value) { t.doneOn(jobDate.value); setJobDate(null); close(); } }} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Save</button>
+                    <button onClick={() => setJobDate(null)} style={iconBtn}><X size={14} /></button>
+                  </div>
+                : <button onClick={() => setJobDate({ mode: "done", value: todayISO() })} style={{ ...btnOutline(C.fern), justifyContent: "center" }}><Check size={14} /> Done on another day…</button>)}
               {t.go && <button onClick={() => { goTo(t.go); close(); }} style={{ ...btnOutline(C.fern), justifyContent: "center" }}><ArrowRight size={15} /> Go to it</button>}
               <div>
-                <div style={{ fontSize: 12, color: C.muted, marginBottom: 5, display: "flex", alignItems: "center", gap: 5 }}><Clock size={13} /> Snooze{t.dueDk != null && t.dueDk > tk ? " — won't hide past its due date" : ""}</div>
+                <div style={{ fontSize: 12, color: C.muted, marginBottom: 5, display: "flex", alignItems: "center", gap: 5 }}><Clock size={13} /> Not ready yet — remind me in{t.dueDk != null && t.dueDk > tk ? " (won't hide past its due date)" : ""}</div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {[["3 days", 3], ["1 week", 7], ["2 weeks", 14]].map(([lbl, dys]) => <button key={dys} onClick={() => { snooze(t, dys); close(); }} style={{ ...chip, cursor: "pointer", padding: "6px 12px", background: hexA(C.fern, .12), color: C.fernDk, border: `1px solid ${hexA(C.fern, .3)}` }}>{lbl}</button>)}
+                  {[["Tomorrow", 1], ["3 days", 3], ["1 week", 7], ["2 weeks", 14], ["1 month", 30]].map(([lbl, dys]) => <button key={dys} onClick={() => { snoozeUntil(t, addDays(todayISO(), dys)); close(); }} style={{ ...chip, cursor: "pointer", padding: "6px 12px", background: hexA(C.fern, .12), color: C.fernDk, border: `1px solid ${hexA(C.fern, .3)}` }}>{lbl}</button>)}
+                  {jobDate && jobDate.mode === "later"
+                    ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <input type="date" value={jobDate.value} min={addDays(todayISO(), 1)} onChange={(e) => setJobDate({ mode: "later", value: e.target.value })} style={{ ...inpS, width: "auto", fontSize: 12 }} />
+                        <button onClick={() => { if (jobDate.value) { snoozeUntil(t, jobDate.value); setJobDate(null); close(); } }} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Set</button>
+                        <button onClick={() => setJobDate(null)} style={iconBtn}><X size={14} /></button>
+                      </span>
+                    : <button onClick={() => setJobDate({ mode: "later", value: addDays(todayISO(), 7) })} style={{ ...chip, cursor: "pointer", padding: "6px 12px", background: "#fff", color: C.fernDk, border: `1px solid ${hexA(C.fern, .3)}` }}>Pick a date…</button>}
                 </div>
               </div>
-              <button onClick={() => { skip(t.key); close(); }} style={{ ...btnOutline(C.muted), justifyContent: "center" }}><X size={14} /> Skip for the rest of this month</button>
+              <button onClick={() => { skipRound(t); close(); }} style={{ ...btnOutline(C.muted), justifyContent: "center" }}><X size={14} /> Skip this time</button>
+              <div style={{ fontSize: 11, color: C.muted, margin: "-4px 0 0", lineHeight: 1.45, textAlign: "center" }}>{t.span ? `It comes back after another ${t.span >= 14 && t.span % 7 === 0 ? t.span / 7 + " weeks" : t.span + " days"}.` : "It comes back next month."}</div>
+              <ConfirmButton onConfirm={() => { ignore(t.key); close(); }} style={{ ...btnOutline(C.beet), justifyContent: "center", width: "100%", boxSizing: "border-box" }} armedLabel="Tap again to ignore it for good"><EyeOff size={14} /> Ignore this job</ConfirmButton>
+              <div style={{ fontSize: 11, color: C.muted, margin: "-4px 0 0", lineHeight: 1.45, textAlign: "center" }}>Stops it showing up. You can bring it back from “put off / skipped / ignored” in the list.</div>
             </div>
           </div>
         </div>); })()}
@@ -5147,12 +5328,47 @@ function PlantLogger({ data, setData, display }) {
   );
 }
 
+// "Which hens laid these?" — split a collection among the hens in that mob. Stored on the egg entry as byHen { henId: eggs }.
+function AssignEggs({ mob, qty, value, onSave, onClose }) {
+  const all = mob.individuals || [];
+  const layers = all.filter((a) => a.klass === "Hen" || a.klass === "Pullet");
+  const list = layers.length ? layers : all;
+  const [counts, setCounts] = useState(() => { const o = {}; all.forEach((a) => { const n = Number((value || {})[a.id]); if (n > 0) o[a.id] = n; }); return o; });
+  const total = Object.values(counts).reduce((n, v) => n + v, 0);
+  const left = qty - total;
+  const bump = (id, d) => setCounts((c) => { const cur = c[id] || 0; if (d > 0 && total >= qty) return c; const next = Math.max(0, cur + d); const o = { ...c }; if (next) o[id] = next; else delete o[id]; return o; });
+  const save = () => { onSave(Object.keys(counts).length ? counts : undefined); onClose(); };
+  return (
+    <div data-assign-eggs style={{ flexBasis: "100%", marginTop: 4, padding: 10, border: `1px solid ${hexA(C.harvest, .5)}`, borderRadius: 10, background: hexA(C.harvest, .07) }}>
+      <div style={{ fontSize: 12.5, fontWeight: 600, color: C.fernDk }}>Which hens laid these {qty} egg{qty === 1 ? "" : "s"}?</div>
+      {all.length === 0 ? <p style={{ fontSize: 12, color: C.muted, margin: "6px 0" }}>There are no hens in this mob yet — add them under Animals first.</p> : <>
+        <div style={{ fontSize: 12, margin: "4px 0 6px", color: left < 0 ? C.beet : left === 0 ? C.fern : C.muted }}>{left < 0 ? `${-left} more assigned than were collected — lower some counts.` : left === 0 ? "All assigned." : `${left} not assigned yet — that's fine, leave them if you don't know.`}</div>
+        <div style={{ maxHeight: 260, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+          {list.map((a) => { const n = counts[a.id] || 0; return (
+            <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 8px", background: n ? "#fff" : C.panel2, border: `1px solid ${n ? hexA(C.harvest, .6) : C.line}`, borderRadius: 8 }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.name}{a.breed ? <span style={{ fontSize: 11, color: C.muted }}> · {a.breed}</span> : null}</span>
+              <button onClick={() => bump(a.id, -1)} disabled={!n} title="One fewer" style={{ ...chip, cursor: n ? "pointer" : "default", padding: "4px 12px", fontSize: 15, lineHeight: 1, background: C.panel2, color: C.muted, border: `1px solid ${C.line}`, opacity: n ? 1 : .4 }}>−</button>
+              <span style={{ minWidth: 20, textAlign: "center", fontSize: 14, fontWeight: 600, color: n ? C.fernDk : C.muted }}>{n}</span>
+              <button onClick={() => bump(a.id, 1)} disabled={total >= qty} title="One more" style={{ ...chip, cursor: total >= qty ? "default" : "pointer", padding: "4px 12px", fontSize: 15, lineHeight: 1, background: C.fern, color: "#fff", border: `1px solid ${C.fern}`, opacity: total >= qty ? .4 : 1 }}>+</button>
+            </div>); })}
+        </div></>}
+      <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+        {all.length > 0 && <button onClick={save} disabled={left < 0} style={{ ...btn(left < 0 ? C.muted : C.fern), opacity: left < 0 ? .55 : 1 }}><Check size={13} /> Save</button>}
+        <button onClick={onClose} style={btnOutline(C.muted)}>{all.length > 0 ? "Cancel" : "Close"}</button>
+      </div>
+    </div>);
+}
+
 function EggLogger({ data, setData, display }) {
   const money = (n) => "$" + (Number(n) || 0).toFixed(2);
   const coops = data.sections.filter((s) => SECTION_KINDS[s.kind].uses === "stock");
   const chickenMobs = coops.flatMap((s) => (s.mobs || []).filter((m) => m.species === "chicken").map((m) => ({ m, area: s.name, sectionId: s.id })));
   const [egg, setEgg] = useState({});
   const [eggDate, setEggDate] = useState(todayISO());
+  const [lastLogged, setLastLogged] = useState({}); // mobId -> the egg entry just logged, so "assign to hens" can offer itself
+  const [assignOpen, setAssignOpen] = useState(null); // an egg entry id whose hen list is open
+  const sectionOf = (id) => data.sections.find((x) => x.id === id);
+  const holdsNow = coops.map((x) => ({ s: x, h: holdSummary(x) })).filter((x) => x.h);
   const [feedDraft, setFeedDraft] = useState({ date: todayISO(), cost: "", kg: "", note: "" });
   const [saleDraft, setSaleDraft] = useState({ date: todayISO(), eggs: "", amount: "", note: "" });
   const [buyDraft, setBuyDraft] = useState({ date: todayISO(), birds: "", cost: "", note: "" });
@@ -5190,9 +5406,9 @@ function EggLogger({ data, setData, display }) {
     setImportMsg(`Imported ${parsedRows.length} row${parsedRows.length === 1 ? "" : "s"} — ${sum("collected")} eggs collected, ${sum("sold")} sold, ${money(sum("sale"))} sales, ${money(sum("feed"))} feed.`);
     setImportText(""); };
 
-  const logEggs = (sectionId, mobId) => { const n = Number(egg[mobId]); if (!n) return;
-    setData((d) => ({ ...d, sections: d.sections.map((s) => s.id !== sectionId ? s : { ...s, mobs: (s.mobs || []).map((m) => m.id !== mobId ? m : { ...m, ferts: [...(m.ferts || []), { id: uid(), date: eggDate || todayISO(), type: "eggs", qty: n, unit: "eggs" }] }) }) }));
-    setEgg((s) => ({ ...s, [mobId]: "" })); };
+  const logEggs = (sectionId, mobId) => { const n = Number(egg[mobId]); if (!n) return; const id = uid();
+    setData((d) => ({ ...d, sections: d.sections.map((s) => s.id !== sectionId ? s : { ...s, mobs: (s.mobs || []).map((m) => m.id !== mobId ? m : { ...m, ferts: [...(m.ferts || []), { id, date: eggDate || todayISO(), type: "eggs", qty: n, unit: "eggs" }] }) }) }));
+    setLastLogged((s) => ({ ...s, [mobId]: id })); setEgg((s) => ({ ...s, [mobId]: "" })); };
   const addFeed = () => { const cost = Number(feedDraft.cost) || 0; const kg = feedDraft.kg === "" ? null : Number(feedDraft.kg); if (!cost && kg == null) return;
     ledgerWrite((L) => ({ ...L, feed: [...(L.feed || []), { id: uid(), date: feedDraft.date || todayISO(), cost, kg, note: feedDraft.note.trim() }] })); setFeedDraft({ date: todayISO(), cost: "", kg: "", note: "" }); };
   const addSale = () => { const eggs = Number(saleDraft.eggs) || 0; const amount = Number(saleDraft.amount) || 0; if (!eggs && !amount) return;
@@ -5206,14 +5422,21 @@ function EggLogger({ data, setData, display }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...card }}>
         <strong style={{ fontSize: 13.5, color: C.fernDk }}>🥚 Eggs collected</strong>
+        {holdsNow.length > 0 && <div data-egg-hold-banner style={{ marginTop: 8, padding: "8px 10px", borderRadius: 9, background: hexA(C.beet, .1), border: `1px solid ${hexA(C.beet, .5)}`, fontSize: 12.5, color: C.ink, lineHeight: 1.5 }}>
+          <strong style={{ color: C.beet }}>🚫 Eggs on hold — don't eat or sell:</strong> {holdsNow.map(({ s: x, h }) => `${x.name} (${h.ongoing ? "still feeding" : "until " + fmtDate(h.until)})`).join("; ")}
+        </div>}
         <div style={{ marginTop: 6, marginBottom: 8 }}><input type="date" value={eggDate} onChange={(e) => setEggDate(e.target.value)} style={{ ...inpS, width: "auto", fontSize: 12 }} /></div>
         {chickenMobs.length === 0 ? <p style={{ fontSize: 12.5, color: C.muted, margin: 0 }}>No chicken mobs yet. Add one in Animals first.</p>
-          : chickenMobs.map(({ m, area, sectionId }) => { const enteredToday = (m.ferts || []).some((f) => f.type === "eggs" && f.date === todayISO()); const todayQty = (m.ferts || []).filter((f) => f.type === "eggs" && f.date === todayISO()).reduce((n, f) => n + (Number(f.qty) || 0), 0); return (
+          : chickenMobs.map(({ m, area, sectionId }) => { const enteredToday = (m.ferts || []).some((f) => f.type === "eggs" && f.date === todayISO()); const todayQty = (m.ferts || []).filter((f) => f.type === "eggs" && f.date === todayISO()).reduce((n, f) => n + (Number(f.qty) || 0), 0); const justE = lastLogged[m.id] ? (m.ferts || []).find((f) => f.id === lastLogged[m.id]) : null; return (
             <div key={m.id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
               <span style={{ flex: "1 1 120px", fontSize: 13, color: C.ink }}>{m.name || "Chickens"} <span style={{ color: C.muted, fontSize: 11 }}>· {area} · {mobHead(m)} birds</span>
-                {enteredToday && <span style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.fern, .16), color: C.fern, border: "none" }}><Check size={10} style={{ verticalAlign: -1 }} /> {todayQty} in today</span>}</span>
+                {enteredToday && <span style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.fern, .16), color: C.fern, border: "none" }}><Check size={10} style={{ verticalAlign: -1 }} /> {todayQty} in today</span>}
+                {eggsHeldOn(sectionOf(sectionId), eggDate || todayISO()) && <span data-egg-held-chip style={{ ...chip, marginLeft: 6, fontSize: 10, padding: "1px 7px", background: hexA(C.beet, .14), color: C.beet, border: "none" }}>🚫 on hold — not for eating</span>}</span>
               <input type="number" min="0" step="1" value={egg[m.id] || ""} onChange={(e) => setEgg((s) => ({ ...s, [m.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && logEggs(sectionId, m.id)} placeholder="eggs" style={{ ...inpS, flex: "0 0 80px" }} />
               <button onClick={() => logEggs(sectionId, m.id)} style={btn(C.harvest)}><Plus size={14} /></button>
+              {justE && mobHead(m) > 0 && assignOpen !== justE.id && (() => { const got = Object.values(justE.byHen || {}).reduce((n, v) => n + (Number(v) || 0), 0); return (
+                <button data-assign-btn onClick={() => setAssignOpen(justE.id)} style={{ ...btnOutline(C.fern), flexBasis: "100%", justifyContent: "center", padding: "6px 12px", fontSize: 12.5 }}>🐔 {got ? `Assigned ${got} of ${justE.qty} — change` : `Assign the ${justE.qty} egg${justE.qty === 1 ? "" : "s"} to hens`}</button>); })()}
+              {justE && assignOpen === justE.id && !showLog && <AssignEggs mob={m} qty={Number(justE.qty) || 0} value={justE.byHen} onSave={(v) => editEgg(sectionId, m.id, justE.id, { byHen: v })} onClose={() => setAssignOpen(null)} />}
             </div>); })}
         <p style={{ fontSize: 11, color: C.muted, margin: "8px 0 0" }}>A green ✓ means eggs have already been logged for today. The date above lets you back-date a collection.</p>
       </div>
@@ -5232,6 +5455,7 @@ function EggLogger({ data, setData, display }) {
         </div>
         <div style={{ flex: "1 1 240px", ...card }}>
           <strong style={{ fontSize: 12.5, color: C.fernDk }}>🥚 Eggs sold</strong>
+          {holdsNow.length > 0 && <div style={{ fontSize: 11.5, color: C.beet, margin: "4px 0 0", lineHeight: 1.45 }}>🚫 Eggs from {holdsNow.map(({ s: x }) => x.name).join(", ")} are on hold — leave those out of what you sell.</div>}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
             <input type="date" value={saleDraft.date} onChange={(e) => setSaleDraft((s) => ({ ...s, date: e.target.value }))} style={{ ...inpS, flex: "1 1 120px", fontSize: 12 }} />
             <input type="number" min="0" step="1" value={saleDraft.eggs} onChange={(e) => setSaleDraft((s) => ({ ...s, eggs: e.target.value }))} placeholder="eggs" style={{ ...inpS, flex: "1 1 70px" }} />
@@ -5267,7 +5491,7 @@ function EggLogger({ data, setData, display }) {
         {!showLog ? <button onClick={() => setShowLog(true)} style={{ ...btnOutline(C.fern), width: "100%", justifyContent: "center" }}><FileText size={14} /> View / edit egg log</button>
         : (() => {
           const L = data.eggLedger || {};
-          const collected = chickenMobs.flatMap(({ m, area, sectionId }) => (m.ferts || []).filter((f) => f.type === "eggs").map((f) => ({ src: "collected", id: f.id, date: f.date, qty: f.qty, imported: f.imported, mobId: m.id, sectionId, area, mobName: m.name || "Chickens" })));
+          const collected = chickenMobs.flatMap(({ m, area, sectionId }) => (m.ferts || []).filter((f) => f.type === "eggs").map((f) => ({ src: "collected", id: f.id, date: f.date, qty: f.qty, imported: f.imported, byHen: f.byHen, held: eggsHeldOn(sectionOf(sectionId), f.date), mob: m, mobId: m.id, sectionId, area, mobName: m.name || "Chickens" })));
           const sold = (L.sales || []).map((x) => ({ src: "sold", ...x }));
           const feed = (L.feed || []).map((x) => ({ src: "feed", ...x }));
           const bought = (L.purchases || []).map((x) => ({ src: "purchase", ...x }));
@@ -5296,7 +5520,8 @@ function EggLogger({ data, setData, display }) {
                   <div key={e.src + e.id} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
                     <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                       <input type="date" value={e.date || ""} onChange={(ev) => setDate(ev.target.value)} style={{ ...inpS, flex: "0 0 auto", width: "auto", fontSize: 12 }} />
-                      {e.src === "collected" && <><span style={{ fontSize: 13 }}>🥚</span><input type="number" min="0" step="1" value={e.qty ?? ""} onChange={(ev) => editEgg(e.sectionId, e.mobId, e.id, { qty: ev.target.value === "" ? 0 : Number(ev.target.value) })} style={{ ...inpS, flex: "0 0 64px" }} /><span style={{ fontSize: 11, color: C.muted }}>eggs{multi ? ` · ${e.mobName}` : ""}</span>{e.imported && <span style={{ ...chip, fontSize: 9.5, padding: "1px 6px", background: hexA(C.sage, .2), color: C.fernDk, border: "none" }}>imp</span>}</>}
+                      {e.src === "collected" && <><span style={{ fontSize: 13 }}>🥚</span><input type="number" min="0" step="1" value={e.qty ?? ""} onChange={(ev) => editEgg(e.sectionId, e.mobId, e.id, { qty: ev.target.value === "" ? 0 : Number(ev.target.value) })} style={{ ...inpS, flex: "0 0 64px" }} /><span style={{ fontSize: 11, color: C.muted }}>eggs{multi ? ` · ${e.mobName}` : ""}</span>{e.imported && <span style={{ ...chip, fontSize: 9.5, padding: "1px 6px", background: hexA(C.sage, .2), color: C.fernDk, border: "none" }}>imp</span>}{e.held && <span data-log-held style={{ ...chip, fontSize: 9.5, padding: "1px 6px", background: hexA(C.beet, .14), color: C.beet, border: "none" }}>🚫 held</span>}
+                        {mobHead(e.mob) > 0 && (() => { const got = Object.values(e.byHen || {}).reduce((n, v) => n + (Number(v) || 0), 0); return <button data-log-assign onClick={() => setAssignOpen(assignOpen === e.id ? null : e.id)} title="Which hens laid these?" style={{ ...chip, cursor: "pointer", fontSize: 11, padding: "2px 8px", background: got ? hexA(C.harvest, .16) : C.panel2, color: got ? C.harvest : C.muted, border: `1px solid ${got ? hexA(C.harvest, .5) : C.line}` }}>🐔 {got ? `${got}/${Number(e.qty) || 0}` : "assign"}</button>; })()}</>}
                       {e.src === "sold" && <><span style={{ fontSize: 13 }}>🏷️</span><input type="number" min="0" step="1" value={e.eggs ?? ""} onChange={(ev) => editLedger("sales", e.id, { eggs: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 56px" }} title="eggs sold" /><span style={{ fontSize: 11, color: C.muted }}>eggs</span><span style={{ fontSize: 11, color: C.muted }}>$</span><input type="number" min="0" step="any" value={e.amount ?? ""} onChange={(ev) => editLedger("sales", e.id, { amount: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 64px" }} title="$ in" /></>}
                       {e.src === "feed" && <><span style={{ fontSize: 13 }}>🌾</span><span style={{ fontSize: 11, color: C.muted }}>$</span><input type="number" min="0" step="any" value={e.cost ?? ""} onChange={(ev) => editLedger("feed", e.id, { cost: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 64px" }} title="$ feed" /><input type="number" min="0" step="any" value={e.kg ?? ""} onChange={(ev) => editLedger("feed", e.id, { kg: ev.target.value === "" ? null : Number(ev.target.value) })} placeholder="kg" style={{ ...inpS, flex: "0 0 56px" }} title="kg" /></>}
                       {e.src === "purchase" && <><span style={{ fontSize: 13 }}>🐔</span><input type="number" min="0" step="1" value={e.birds ?? ""} onChange={(ev) => editLedger("purchases", e.id, { birds: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 56px" }} title="birds" /><span style={{ fontSize: 11, color: C.muted }}>bought</span><span style={{ fontSize: 11, color: C.muted }}>$</span><input type="number" min="0" step="any" value={e.cost ?? ""} onChange={(ev) => editLedger("purchases", e.id, { cost: Number(ev.target.value) || 0 })} style={{ ...inpS, flex: "0 0 64px" }} title="$ cost" /></>}
@@ -5305,6 +5530,7 @@ function EggLogger({ data, setData, display }) {
                       <button onClick={removeRow} style={iconBtn}><Trash2 size={13} /></button>
                     </div>
                     <input value={e.note || ""} onChange={(ev) => saveNote(ev.target.value)} placeholder="add a comment…" style={{ ...inpS, fontSize: 12, color: C.muted }} />
+                    {e.src === "collected" && assignOpen === e.id && <AssignEggs mob={e.mob} qty={Number(e.qty) || 0} value={e.byHen} onSave={(v) => editEgg(e.sectionId, e.mobId, e.id, { byHen: v })} onClose={() => setAssignOpen(null)} />}
                   </div>); })}
               </div>}
             <p style={{ fontSize: 11, color: C.muted, margin: "8px 0 0", lineHeight: 1.5 }}>Edit any date or number in place — changes save straight away. {logFilter === "collected" || logFilter === "all" ? `${tEggs} eggs collected in total. ` : ""}Use the filters to focus on one kind of entry.</p>
@@ -5540,7 +5766,7 @@ function ReportView({ data, setData, month, hemi, display }) {
 
   // ---- livestock + eggs aggregates (for dashboard) ----
   const stockLib = buildStock(data);
-  const allMobs = data.sections.flatMap((s) => (s.mobs || []).map((m) => ({ ...m, area: s.name })));
+  const allMobs = data.sections.flatMap((s) => (s.mobs || []).map((m) => ({ ...m, area: s.name, sec: s })));
   const bySpeciesStock = {}; allMobs.forEach((m) => { (bySpeciesStock[m.species] = bySpeciesStock[m.species] || []).push(m); });
   const totalHead = allMobs.reduce((n, m) => n + mobHead(m), 0);
   const products = {}; const treatments = [];
@@ -5554,19 +5780,19 @@ function ReportView({ data, setData, month, hemi, display }) {
     if (["health", "drench", "shear", "weight", "birth", "death", "task"].includes(f.type)) treatments.push({ ...f, mob: `${rec.klass} · ${rec.name} (archived)`, sp: stockLib[rec.species]?.label }); }));
   treatments.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const seenB = {}; const treatList = []; treatments.forEach((t) => { if (t.batch) { if (seenB[t.batch]) { seenB[t.batch].n++; return; } const o = { ...t, n: 1 }; seenB[t.batch] = o; treatList.push(o); } else treatList.push(t); });
-  let eggsLaid = 0; allMobs.forEach((m) => { if (m.species !== "chicken") return; (m.ferts || []).forEach((f) => { if (f.type === "eggs" && f.qty != null) { const k = dayKey(new Date(f.date)); if (k >= winFrom && k <= winTo) eggsLaid += f.qty; } }); });
+  let eggsLaid = 0, eggsHeld = 0; allMobs.forEach((m) => { if (m.species !== "chicken") return; (m.ferts || []).forEach((f) => { if (f.type === "eggs" && f.qty != null) { const k = dayKey(new Date(f.date)); if (k >= winFrom && k <= winTo) { eggsLaid += f.qty; if (eggsHeldOn(m.sec, f.date)) eggsHeld += f.qty; } } }); });
   const feedW = (data.eggLedger?.feed || []).filter(inWin); const salesW = (data.eggLedger?.sales || []).filter(inWin); const buysW = (data.eggLedger?.purchases || []).filter(inWin); const birdSalesW = (data.eggLedger?.birdSales || []).filter(inWin);
   const feedCost = feedW.reduce((n, x) => n + (x.cost || 0), 0); const feedKgW = Math.round(feedW.reduce((n, x) => n + (x.kg || 0), 0) * 100) / 100; const revenue = salesW.reduce((n, x) => n + (x.amount || 0), 0);
   const birdCost = buysW.reduce((n, x) => n + (x.cost || 0), 0); const birdsBought = buysW.reduce((n, x) => n + (x.birds || 0), 0);
   const birdRevenue = birdSalesW.reduce((n, x) => n + (x.amount || 0), 0); const birdsSold = birdSalesW.reduce((n, x) => n + (x.birds || 0), 0);
-  const eggsSold = salesW.reduce((n, x) => n + (x.eggs || 0), 0); const eggsKept = Math.max(0, eggsLaid - eggsSold);
+  const eggsSold = salesW.reduce((n, x) => n + (x.eggs || 0), 0); const eggsKept = Math.max(0, eggsLaid - eggsSold - eggsHeld); // eggs laid while a coop was on an egg hold are neither sold nor eaten
   const meatW = (data.meatLog || []).filter(inWin);
   const meatByUnit = {}; meatW.forEach((x) => { const u = x.unit || "kg"; meatByUnit[u] = Math.round(((meatByUnit[u] || 0) + (Number(x.qty) || 0)) * 100) / 100; });
   const costPerEgg = eggsLaid > 0 ? feedCost / eggsLaid : null; const keptCost = costPerEgg != null ? eggsKept * costPerEgg : null;
   const totalIn = revenue + birdRevenue; const totalOut = feedCost + birdCost; const net = totalIn - totalOut;
   const hasChooks = allMobs.some((m) => m.species === "chicken") || feedW.length || salesW.length || buysW.length || birdSalesW.length;
   const hasStock = allMobs.length > 0 || (data.archive || []).length > 0;
-  const eggBucketMap = {}; allMobs.forEach((m) => { if (m.species !== "chicken") return; (m.ferts || []).forEach((f) => { if (f.type === "eggs" && f.qty != null) { const k = dayKey(new Date(f.date)); if (k >= winFrom && k <= winTo) { const key = bucketKey(f.date); eggBucketMap[key] = (eggBucketMap[key] || 0) + (Number(f.qty) || 0); } } }); });
+  const eggBucketMap = {}, heldBucketMap = {}; allMobs.forEach((m) => { if (m.species !== "chicken") return; (m.ferts || []).forEach((f) => { if (f.type === "eggs" && f.qty != null) { const k = dayKey(new Date(f.date)); if (k >= winFrom && k <= winTo) { const key = bucketKey(f.date); eggBucketMap[key] = (eggBucketMap[key] || 0) + (Number(f.qty) || 0); if (eggsHeldOn(m.sec, f.date)) heldBucketMap[key] = (heldBucketMap[key] || 0) + (Number(f.qty) || 0); } } }); });
   const saleBucketMap = {}; salesW.forEach((x) => { const key = bucketKey(x.date); saleBucketMap[key] = (saleBucketMap[key] || 0) + (Number(x.eggs) || 0); });
   const feedBucketMap = {}; feedW.forEach((x) => { const key = bucketKey(x.date); feedBucketMap[key] = (feedBucketMap[key] || 0) + (Number(x.cost) || 0); });
   // build a continuous series so periods with no eggs count as 0 (from the first record to the window end / today),
@@ -5578,7 +5804,7 @@ function ReportView({ data, setData, month, hemi, display }) {
     const endK = Math.min(winTo, dayKey(today));
     const seen = {}; const out = []; let cumLaid = 0, cumFeed = 0;
     for (let k = startK; k <= endK; k++) { const iso = isoOf(new Date(k * 86400000)); const key = bucketKey(iso); if (seen[key]) continue; seen[key] = 1;
-      const laid = eggBucketMap[key] || 0; const sold = Math.min(laid, saleBucketMap[key] || 0); const kept = Math.max(0, laid - sold);
+      const laid = eggBucketMap[key] || 0; const held = Math.min(laid, heldBucketMap[key] || 0); const sold = Math.min(laid - held, saleBucketMap[key] || 0); const kept = Math.max(0, laid - sold - held);
       cumLaid += laid; cumFeed += (feedBucketMap[key] || 0);
       out.push({ label: bucketLabel(key), range: bucketRangeLabel(key), laid, sold, kept, cpe: (cumLaid > 0 && cumFeed > 0) ? cumFeed / cumLaid : null }); }
     return capN(out);
@@ -5644,10 +5870,10 @@ function ReportView({ data, setData, month, hemi, display }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10, alignItems: "start" }}>
 
         {hasChooks && <StatCard icon="🥚" label={`Eggs · ${windowLabel}`} value={eggsLaid} accent={C.harvest}
-          sub={`${eggsLaid} produced · ${eggsSold} sold · ${eggsKept} home use`}
+          sub={`${eggsLaid} produced · ${eggsSold} sold · ${eggsKept} home use${eggsHeld ? ` · ${eggsHeld} held back` : ""}`}
           expandable open={cardOpen("eggs")} onToggle={() => setOpenCard(openCard === "eggs" ? null : "eggs")}>
           <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-            {[["Produced", eggsLaid, C.fernDk], ["Sold", eggsSold, C.soil], ["Home use", eggsKept, C.harvest]].map(([lbl, val, col]) => (
+            {[["Produced", eggsLaid, C.fernDk], ["Sold", eggsSold, C.soil], ["Home use", eggsKept, C.harvest], ...(eggsHeld > 0 ? [["Held back", eggsHeld, C.beet]] : [])].map(([lbl, val, col]) => (
               <div key={lbl} style={{ flex: 1, background: C.panel, border: `1px solid ${C.line}`, borderRadius: 10, padding: "8px 6px", textAlign: "center" }}>
                 <div style={{ fontFamily: "'Fraunces', Georgia, serif", fontSize: 21, fontWeight: 600, color: col, lineHeight: 1.1 }}>{val}</div>
                 <div style={{ fontSize: 10.5, color: C.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: .3, marginTop: 2 }}>{lbl}</div>
