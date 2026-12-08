@@ -500,7 +500,7 @@ function sectionCountLabel(s, all) {
 // ===================== persistence & helpers ======================
 // Bump APP_BUILD on every deploy — it's shown in the header & settings so you
 // can confirm the live site has refreshed to the latest version.
-const APP_BUILD = "2026-12-08 · build 161";
+const APP_BUILD = "2026-12-08 · build 162";
 const BUILD_NUM = Number((APP_BUILD.match(/build (\d+)/) || [])[1]) || 0;
 // SCHEMA_VERSION: raise this whenever saved data changes shape in a way an OLDER copy of the app would mangle (a new kind of area,
 // a new nesting rule…). Every save is stamped with it; a copy of the app that meets data from a newer layout refuses to save over it.
@@ -598,6 +598,8 @@ function normalize(d) {
   // a planned planting that hasn't been confirmed keeps rolling forward (stays a plan) until it's marked planted
   const _tomorrow = addDays(todayISO(), 1);
   base.sections = base.sections.map((s) => ({ ...s, beds: (s.beds || []).map((b) => b.plantings ? { ...b, plantings: b.plantings.map((p) => (p.planned && !p.confirmed && p.planted && p.planted <= todayISO()) ? { ...p, planted: _tomorrow } : p) } : b) }));
+  { const _hh = (q) => (q && q.harvestHold !== undefined) ? { ...q, harvestHold: cleanHarvestHold(q.harvestHold) } : q;
+    base.sections = base.sections.map((s) => ({ ...s, ...(s.beds ? { beds: s.beds.map((b) => b.plantings ? { ...b, plantings: b.plantings.map(_hh) } : b) } : {}), ...(s.plants ? { plants: s.plants.map(_hh) } : {}) })); }
   if (base.stockEdits) { const e = { ...base.stockEdits }; ["layer", "broiler"].forEach((k) => { if (e[k]) { e.chicken = e.chicken || e[k]; delete e[k]; } }); base.stockEdits = e; }
   base.sections = base.sections.filter((s) => SECTION_KINDS[s.kind]);
   { // an out-of-date copy of the app can drop a chicken zone but keep the coops inside it. Rebuild the zone so they're grouped again
@@ -1564,7 +1566,18 @@ const STAGE = {
   ready:    { label: "Ready to pick", color: "#F2A23A" },
   done:     { label: "Past / spent",  color: "#9A9486" },
 };
-function cropStage(cell, meta, viewDate) {
+// ---- "not ready yet": the grower's word beats the calculated harvest date. A hold is { until, set, reason } on a planting or tree/bush.
+const HOLD_REASONS = ["Still small", "Cold or dull weather", "Pests or disease", "Planted late", "Too dry"];
+const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+const cleanHarvestHold = (h) => { if (!h || typeof h !== "object" || !ISO_RE.test(String(h.until || ""))) return undefined;
+  return { until: h.until, set: ISO_RE.test(String(h.set || "")) ? h.set : undefined, reason: String(h.reason || "").trim().slice(0, 80) }; };
+// the hold, if it is still in force on that day (it lapses by itself on its "until" day, and never counts before it was set)
+const harvestHoldOn = (item, day) => { const h = item && item.harvestHold; if (!h || !h.until) return null; const d = dayStr(day); return (h.until > d && (!h.set || h.set <= d)) ? h : null; };
+// a hold only ever pushes a harvest LATER than its calculated date, never earlier
+const applyHold = (item, h, today, tk) => { const hold = harvestHoldOn(item, today); if (!hold) return h; const hd = dayKey(new Date(hold.until)); if (hd <= h.dk) return h; return { ...h, dk: hd, label: `not ready · ${fmtDate(hold.until)}`, hold }; };
+const holdNote = (what) => ({ id: uid(), date: todayISO(), type: "note", what });
+function cropStage(cell, meta, viewDate) { const st = cropStageCalc(cell, meta, viewDate); return (st === "ready" && harvestHoldOn(cell, viewDate)) ? "growing" : st; }
+function cropStageCalc(cell, meta, viewDate) {
   if (!cell.planted) return "growing";
   const planted = new Date(cell.planted);
   if (dayStr(cell.planted) > dayStr(viewDate)) return "planned"; // by day, so something planted today isn't "planned" until the afternoon
@@ -2713,6 +2726,62 @@ function ConfirmButton({ onConfirm, style, children, armedLabel = "Tap to confir
     </button>);
 }
 
+// "Not ready yet" for a harvest: why, and when to look again. onSave(untilISO, reason)
+function NotReadySheet({ title, where, current, onSave, onClear, onStop, onClose, display }) {
+  const known = !!(current && current.reason && HOLD_REASONS.includes(current.reason));
+  const custom = !!(current && current.reason && !known);
+  const [reason, setReason] = useState(known ? current.reason : "");
+  const [other, setOther] = useState(custom ? current.reason : "");
+  const [otherOpen, setOtherOpen] = useState(custom);
+  const [pick, setPick] = useState(null);
+  const why = (otherOpen ? other : reason).trim().slice(0, 80);
+  const save = (iso) => { if (!iso || iso <= todayISO()) return; onSave(iso, why); };
+  const pill = (on) => ({ ...chip, cursor: "pointer", padding: "6px 11px", background: on ? C.fern : "#fff", color: on ? "#fff" : C.fernDk, border: `1px solid ${on ? C.fern : hexA(C.fern, .3)}` });
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(20,28,22,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60 }}>
+      <div data-not-ready-sheet onClick={(e) => e.stopPropagation()} style={{ ...card, width: 360, maxWidth: "100%", maxHeight: "92vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <Clock size={18} color={C.harvest} style={{ marginTop: 2, flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontFamily: display, fontSize: 16, fontWeight: 600, color: C.fernDk, lineHeight: 1.25 }}>{title} — not ready yet</div>
+            <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{where}</div>
+          </div>
+          <button onClick={onClose} style={iconBtn}><X size={18} /></button>
+        </div>
+        {current && <div data-hold-current style={{ marginTop: 10, padding: "7px 10px", borderRadius: 8, background: hexA(C.harvest, .14), fontSize: 12.5, lineHeight: 1.45 }}>
+          ⏳ Held until <strong>{fmtDate(current.until)}</strong>{current.reason ? ` — ${current.reason}` : ""}
+          <div style={{ marginTop: 6 }}><button data-hold-clear onClick={onClear} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}><Check size={13} /> It's ready after all</button></div>
+        </div>}
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 5 }}>What's holding it up? <span style={{ opacity: .8 }}>(optional — kept in its log)</span></div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {HOLD_REASONS.map((r) => <button key={r} data-hold-reason onClick={() => { setReason(reason === r ? "" : r); setOtherOpen(false); }} style={pill(!otherOpen && reason === r)}>{r}</button>)}
+            <button data-hold-other onClick={() => { setOtherOpen(!otherOpen); setReason(""); }} style={pill(otherOpen)}>Other…</button>
+          </div>
+          {otherOpen && <input data-hold-other-text value={other} maxLength={80} onChange={(e) => setOther(e.target.value)} placeholder="e.g. heads not firm yet" style={{ ...inpS, marginTop: 6, width: "100%", boxSizing: "border-box" }} />}
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 5 }}>Check it again in</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {[["Tomorrow", 1], ["3 days", 3], ["1 week", 7], ["2 weeks", 14], ["1 month", 30]].map(([lbl, n]) => <button key={n} data-hold-delay={n} onClick={() => save(addDays(todayISO(), n))} style={{ ...chip, cursor: "pointer", padding: "6px 12px", background: hexA(C.fern, .12), color: C.fernDk, border: `1px solid ${hexA(C.fern, .3)}` }}>{lbl}</button>)}
+            {pick == null
+              ? <button data-hold-pick onClick={() => setPick(addDays(todayISO(), 7))} style={{ ...chip, cursor: "pointer", padding: "6px 12px", background: "#fff", color: C.fernDk, border: `1px solid ${hexA(C.fern, .3)}` }}>Pick a date…</button>
+              : <span style={{ display: "flex", flexBasis: "100%", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <input type="date" value={pick} min={addDays(todayISO(), 1)} onChange={(e) => setPick(e.target.value)} style={{ ...inpS, flex: "1 1 140px", minWidth: 0, width: "auto", fontSize: 14 }} />
+                  <button data-hold-pick-set onClick={() => save(pick)} style={{ ...btn(C.fern), padding: "6px 12px", fontSize: 12.5 }}>Set</button>
+                  <button onClick={() => setPick(null)} style={iconBtn}><X size={14} /></button>
+                </span>}
+          </div>
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 6, lineHeight: 1.45 }}>It shows as "not ready" until then, and the bed shows it as still growing. After that day it's back as ready.</div>
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <ConfirmButton onConfirm={onStop} style={{ ...btnOutline(C.beet), justifyContent: "center", width: "100%", boxSizing: "border-box" }} armedLabel="Tap again to stop harvest reminders"><EyeOff size={14} /> Stop harvest reminders for this</ConfirmButton>
+          <div style={{ fontSize: 11, color: C.muted, margin: "4px 0 0", lineHeight: 1.45, textAlign: "center" }}>For plants you pick all year. Turn it back on from the plant's own page.</div>
+        </div>
+      </div>
+    </div>);
+}
+
 function RotateField({ rot, onChange }) {
   const r = rot || 0;
   return (
@@ -3724,6 +3793,7 @@ function BedGrid({ data, setData, section, bed, setNav, sel, setSel, viewDate, s
 // ===================== detail panel ==============================
 function DetailPanel({ item, kind, patch, remove, close, display, extra, marker, planContext, secReal, shade, data, moveTargets, onMove }) {
   const lib = useLib();
+  const [nrOpen, setNrOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [showSwap, setShowSwap] = useState(false);
   const meta = kind === "veg" ? lib.vegByName(item.plant) : kind === "tree" ? lib.fruitByName(item.plant) : (lib.berryByName(item.plant) || lib.fruitByName(item.plant));
@@ -3795,6 +3865,15 @@ function DetailPanel({ item, kind, patch, remove, close, display, extra, marker,
       </Field>
 
       <Field icon={Apple} label="Est. harvest"><span style={{ fontSize: 13, color: C.ink }}>{harvest}</span></Field>
+      {(() => { const h = harvestHoldOn(item, new Date()); if (isPlanned || item.noHarvest || !item.planted) return null;
+        return (<div data-detail-hold style={{ margin: "4px 0 0 0", fontSize: 12.5, color: C.ink, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {h ? <span style={{ color: C.harvest }}>⏳ Not ready until <strong>{fmtDate(h.until)}</strong>{h.reason ? ` — ${h.reason}` : ""}</span> : null}
+          <button data-detail-hold-btn onClick={() => setNrOpen(true)} style={{ ...linkBtn, color: C.harvest, fontSize: 12.5 }}>{h ? "Change" : "Not ready yet…"}</button>
+        </div>); })()}
+      {nrOpen && <NotReadySheet display="serif" title={item.plant} where="" current={harvestHoldOn(item, new Date())} onClose={() => setNrOpen(false)}
+        onSave={(iso, why) => { patch({ harvestHold: { until: iso, set: todayISO(), reason: why }, ferts: [...(item.ferts || []), holdNote(`Not ready yet — ${why || "no reason given"} (checking again ${fmtDate(iso)})`)] }); setNrOpen(false); }}
+        onClear={() => { patch({ harvestHold: undefined, ferts: [...(item.ferts || []), holdNote("Ready after all — hold cleared")] }); setNrOpen(false); }}
+        onStop={() => { patch({ harvestHold: undefined, noHarvest: true, ferts: [...(item.ferts || []), holdNote("Harvest reminders turned off")] }); setNrOpen(false); }} />}
       <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: "pointer", fontSize: 12.5, color: C.ink }}>
         <input type="checkbox" checked={!item.noHarvest} onChange={(e) => patch({ noHarvest: e.target.checked ? undefined : true })} style={{ accentColor: C.fern, width: 16, height: 16, flexShrink: 0 }} />
         <span>Remind me about harvests<div style={{ fontSize: 11, color: C.muted }}>Turn off for things you pick year-round (perennial herbs, silverbeet…).</div></span>
@@ -3990,7 +4069,7 @@ const bedPlantings = (bed) => bed.plantings || cellsToPlantings(bed, bedFineGrid
 const plantingRemoved = (p) => { const cs = p.cells || []; if (!cs.length) return p.removed || null;
   return cs.every((c) => c.removed) ? cs.map((c) => c.removed).sort().slice(-1)[0] : (p.removed || null); };
 // view a planting as a single crop record (so the old per-cell readers keep working)
-const plantingAsCell = (p) => ({ id: p.id, plant: p.plant, fam: p.fam, variety: p.variety, planted: p.planted, removed: plantingRemoved(p), ferts: p.ferts || [], notes: p.notes || "", sown: p.sown || null, doneTasks: p.doneTasks || [], noHarvest: p.noHarvest });
+const plantingAsCell = (p) => ({ id: p.id, plant: p.plant, fam: p.fam, variety: p.variety, planted: p.planted, removed: plantingRemoved(p), ferts: p.ferts || [], notes: p.notes || "", sown: p.sown || null, doneTasks: p.doneTasks || [], noHarvest: p.noHarvest, harvestHold: p.harvestHold });
 
 // how much of a bed's currently-live squares belong to each plant family (weighted by squares, not by planting count)
 function bedFamilyWeights(bed, viewDate) {
@@ -4022,6 +4101,7 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
   const [jobModal, setJobModal] = useState(null);
   const [jobDate, setJobDate] = useState(null); // { mode: "later" | "done", value } — a date being picked in the job sheet
   const [plantNow, setPlantNow] = useState(null); // { pid, date } inline "mark planted" chooser
+  const [holdRow, setHoldRow] = useState(null); // the harvest row whose "not ready yet" sheet is open
   const sowable = lib.veg.filter((v) => (v.sow || []).includes(month));
   const seasonName = seasonOf(month, hemi).toLowerCase();
   const winter = seasonOf(month, hemi) === "Winter";
@@ -4056,6 +4136,14 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
   // "skip this time": a repeating job skips this round (back after one more interval); a seasonal one skips for the rest of the month
   const skipRound = (item) => { if (!item.span) { skip(item.key); return; }
     const base = (item.dueDk != null && item.dueDk > tk) ? item.dueDk : tk; setData((d) => ({ ...d, snoozes: { ...(d.snoozes || {}), [item.key]: isoOf(new Date((base + item.span) * 86400000)) } })); };
+  // put a "not ready yet" on every planting / tree behind a harvest row (and leave a note in each one's own log)
+  const patchHarvestMembers = (row, make) => setData((d) => ({ ...d, sections: d.sections.map((s) => { const mine = (row.members || []).filter((m) => m.sectionId === s.id); if (!mine.length) return s;
+    const apply = (q) => ({ ...q, ...make(q) });
+    return { ...s, ...(s.beds ? { beds: s.beds.map((b) => { const ids = new Set(mine.filter((m) => m.bedId === b.id).map((m) => m.cellId)); return (ids.size && b.plantings) ? { ...b, plantings: b.plantings.map((q) => ids.has(q.id) ? apply(q) : q) } : b; }) } : {}),
+      ...(s.plants ? { plants: s.plants.map((q) => mine.some((m) => m.plantId === q.id) ? apply(q) : q) } : {}) }; }) }));
+  const holdHarvest = (row, untilISO, why) => patchHarvestMembers(row, (q) => ({ harvestHold: { until: untilISO, set: todayISO(), reason: why }, ferts: [...(q.ferts || []), holdNote(`Not ready yet — ${why || "no reason given"} (checking again ${fmtDate(untilISO)})`)] }));
+  const clearHold = (row) => patchHarvestMembers(row, (q) => ({ harvestHold: undefined, ferts: [...(q.ferts || []), holdNote("Ready after all — hold cleared")] }));
+  const stopHarvest = (row) => patchHarvestMembers(row, (q) => ({ harvestHold: undefined, noHarvest: true, ferts: [...(q.ferts || []), holdNote("Harvest reminders turned off")] }));
   const patchBedPlantings = (sid, bid, fn) => setData((d) => ({ ...d, sections: d.sections.map((s) => s.id !== sid ? s : { ...s, beds: (s.beds || []).map((b) => b.id !== bid ? b : { ...b, plantings: fn(b.plantings || []) }) }) }));
   const plantedOn = (sid, bid, pid, date) => patchBedPlantings(sid, bid, (pl) => pl.map((p) => p.id === pid ? { ...p, planted: date || todayISO(), planned: false, confirmed: true } : p));
   const cancelPlanting = (sid, bid, pid) => patchBedPlantings(sid, bid, (pl) => { const B = pl.find((p) => p.id === pid); let next = pl.filter((p) => p.id !== pid);
@@ -4072,11 +4160,11 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
       if (meta?.hmode === "months") {
         const hmon = (vrt?.hmon?.length ? vrt.hmon : meta.hmon) || [];
         if (active && !c.noHarvest && (hmon.includes(month) || hmon.includes(nextMonth))) { const ready = hmon.includes(month);
-          harvests.push({ plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: ready ? tk : tk + 30, label: ready ? "ready now" : `from ${MONTHS[nextMonth - 1]}`, go }); }
+          harvests.push(applyHold(c, { plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: ready ? tk : tk + 30, label: ready ? "ready now" : `from ${MONTHS[nextMonth - 1]}`, go }, today, tk)); }
       } else { const dd = vrt?.d || meta?.d;
         if (dd && c.planted) {
           const hISO = addDays(c.planted, dd), hk = dayKey(new Date(hISO));
-          if (active && !c.noHarvest && hk <= tk + 45) harvests.push({ plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: hk, label: hk <= tk ? "ready now" : `~${hk - tk} days`, go });
+          if (active && !c.noHarvest && hk <= tk + 45) harvests.push(applyHold(c, { plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: hk, label: hk <= tk ? "ready now" : `~${hk - tk} days`, go }, today, tk));
         }
       }
       if (active) (meta?.tasks || []).forEach((t) => { if (soon(t.months) && !taskDone(c, t)) addCare({ icon: taskIcon(t.name), what: `${t.name} — ${c.plant}`, detail: monthsLabel(t.months), where: `${b.name} · ${s.name}`, due: t.months.includes(month), dueDk: t.months.includes(month) ? tk : firstNextMonthDk, go,
@@ -4090,7 +4178,7 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
       const hmon = (vrt?.hmon?.length ? vrt.hmon : meta.hmon) || [];
       if (!p.noHarvest && (hmon.includes(month) || hmon.includes(nextMonth))) {
         const ready = hmon.includes(month);
-        harvests.push({ plant: p.plant + (p.variety ? ` (${p.variety})` : ""), where: s.name, dk: ready ? tk : tk + 30, label: ready ? "ready now" : `from ${MONTHS[nextMonth - 1]}`, go });
+        harvests.push(applyHold(p, { plant: p.plant + (p.variety ? ` (${p.variety})` : ""), where: s.name, dk: ready ? tk : tk + 30, label: ready ? "ready now" : `from ${MONTHS[nextMonth - 1]}`, go }, today, tk));
       }
     });
   });
@@ -4123,8 +4211,8 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
   harvests.sort((a, b) => a.dk - b.dk); planned.sort((a, b) => a.dk - b.dk);
   // collapse a bed full of the same crop into a single row with a count
   const harvestRows = (() => { const m = {};
-    harvests.forEach((h) => { const key = `${h.plant}|${h.where}|${h.label}`; const ex = m[key];
-      if (ex) ex.count++; else m[key] = { ...h, count: 1, go: h.go && h.go.kind === "cell" ? { kind: "cell", sectionId: h.go.sectionId, bedId: h.go.bedId } : h.go }; });
+    harvests.forEach((h) => { const key = `${h.plant}|${h.where}|${h.label}|${h.hold ? h.hold.reason || "" : ""}`; const ex = m[key];
+      if (ex) { ex.count++; ex.members.push(h.go); } else m[key] = { ...h, count: 1, members: [h.go], go: h.go && h.go.kind === "cell" ? { kind: "cell", sectionId: h.go.sectionId, bedId: h.go.bedId } : h.go }; });
     return Object.values(m).sort((a, b) => a.dk - b.dk); })();
 
   // beds with free cells right now → what (rotation-fit) you could sow there this month
@@ -4174,7 +4262,9 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
               <div style={{ flex: 1, minWidth: 0 }}>
                 <strong style={{ fontSize: 13.5, color: C.fern, textDecoration: "underline", textDecorationColor: hexA(C.fern, .35) }}>{h.plant}{h.count > 1 ? ` ×${h.count}` : ""}</strong>
                 <div style={{ fontSize: 11, color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.where}</div>
+                {h.hold && <div data-harvest-reason style={{ fontSize: 11, color: C.harvest, fontStyle: "italic", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.hold.reason || "no reason given"}</div>}
               </div>
+              {(h.dk <= tk || h.hold) && h.members && <button data-not-ready-btn onClick={(e) => { e.stopPropagation(); setHoldRow(h); }} style={{ ...btnOutline(C.harvest), padding: "3px 8px", fontSize: 11 }}>{h.hold ? "Change" : "Not ready?"}</button>}
               <span style={{ fontSize: 11.5, color: h.dk <= tk ? C.harvest : C.muted, fontWeight: h.dk <= tk ? 600 : 400 }}>{h.label}</span>
               <ArrowRight size={13} color={C.muted} />
             </div>
@@ -4270,6 +4360,9 @@ function DoNowView({ data, setData, month, hemi = "south", display, setTab, setN
           </ul>
         </Panel>
       </div>
+
+      {holdRow && <NotReadySheet display={display} title={`${holdRow.plant}${holdRow.count > 1 ? ` ×${holdRow.count}` : ""}`} where={holdRow.where} current={holdRow.hold || null} onClose={() => setHoldRow(null)}
+        onSave={(iso, why) => { holdHarvest(holdRow, iso, why); setHoldRow(null); }} onClear={() => { clearHold(holdRow); setHoldRow(null); }} onStop={() => { stopHarvest(holdRow); setHoldRow(null); }} />}
 
       {jobModal && (() => { const t = jobModal; const Ic = t.icon; const close = () => { setJobModal(null); setJobDate(null); };
         return (
@@ -5747,10 +5840,10 @@ function ReportView({ data, setData, month, hemi, display }) {
       const active = !!c.planted && dayStr(c.planted) <= dayStr(today) && (!c.removed || dayStr(c.removed) >= dayStr(today));
       const vrt = (meta?.varieties || []).find((v) => v.name === c.variety);
       if (meta?.hmode === "months") { const sh = soonestHarvest(vrt?.hmon?.length ? vrt.hmon : meta.hmon);
-        if (active && !c.noHarvest && sh && sh.dk <= tk + 400) harvests.push({ plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: sh.dk, label: sh.ready ? "in season now" : `from ${MONTHS[sh.m - 1]}` }); }
+        if (active && !c.noHarvest && sh && sh.dk <= tk + 400) harvests.push(applyHold(c, { plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: sh.dk, label: sh.ready ? "in season now" : `from ${MONTHS[sh.m - 1]}` }, today, tk)); }
       else { const dd = vrt?.d || meta?.d;
         if (dd && c.planted) { const hISO = addDays(c.planted, dd), hk = dayKey(new Date(hISO));
-          if (active && !c.noHarvest && hk <= tk + 400) harvests.push({ plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: hk, label: hk <= tk ? "ready now" : `~${hk - tk} days (${fmtDate(hISO)})` }); } }
+          if (active && !c.noHarvest && hk <= tk + 400) harvests.push(applyHold(c, { plant: c.plant + (c.variety ? ` (${c.variety})` : ""), where: `${b.name} · ${s.name}`, dk: hk, label: hk <= tk ? "ready now" : `~${hk - tk} days (${fmtDate(hISO)})` }, today, tk)); } }
       if (active) (meta?.tasks || []).forEach((t) => { if (dueSoon(t.months) && !(c.doneTasks || []).includes(`${t.name}|${curYM}`)) addJob({ what: `${t.name} — ${c.plant}`, where: `${b.name} · ${s.name}`, detail: monthsLabel(t.months) }); });
       (c.ferts || []).forEach((f) => pushLog(f, c.plant, `${b.name} · ${s.name}`));
     }));
@@ -5760,7 +5853,7 @@ function ReportView({ data, setData, month, hemi, display }) {
         (meta.tasks || []).forEach((t) => { if (dueSoon(t.months) && !(p.doneTasks || []).includes(`${t.name}|${curYM}`)) addJob({ what: `${t.name} — ${p.plant}`, where: s.name, detail: monthsLabel(t.months) }); });
         const vrt = (meta.varieties || []).find((v) => v.name === p.variety);
         const sh = soonestHarvest(vrt?.hmon?.length ? vrt.hmon : meta.hmon);
-        if (!p.noHarvest && sh && sh.dk <= tk + 400) harvests.push({ plant: p.plant + (p.variety ? ` (${p.variety})` : ""), where: s.name, dk: sh.dk, label: sh.ready ? "in season now" : `from ${MONTHS[sh.m - 1]}` }); }
+        if (!p.noHarvest && sh && sh.dk <= tk + 400) harvests.push(applyHold(p, { plant: p.plant + (p.variety ? ` (${p.variety})` : ""), where: s.name, dk: sh.dk, label: sh.ready ? "in season now" : `from ${MONTHS[sh.m - 1]}` }, today, tk)); }
       (p.ferts || []).forEach((f) => pushLog(f, p.plant, s.name));
     });
   });
